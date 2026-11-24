@@ -1974,3 +1974,195 @@ fn a_fetch_that_fast_forwards_the_checkout_says_which_slots_fell_behind() {
     env.until("the checkout to have it", || env.run_in(&app, "git log -1 --format=%s").trim() == "theirs");
     ui.wait_for("slot-1 is behind");
 }
+
+/// SGR mouse: press and release of `button` at (x, y), 1-based.
+fn click_at(ui: &Ui, button: u8, x: u16, y: u16) {
+    ui.send(format!("\x1b[<{button};{x};{y}M\x1b[<{button};{x};{y}m").as_bytes());
+}
+
+/// Where `needle` first shows anywhere on screen (0-based col, row);
+/// `Ui::find` only looks in the sidebar.
+fn find_anywhere(ui: &Ui, needle: &str) -> (u16, u16) {
+    ui.wait_for(needle);
+    ui.screen().lines().enumerate().find_map(|(r, l)| l.find(needle).map(|i| (l[..i].chars().count() as u16, r as u16))).unwrap()
+}
+
+/// A left click on `needle`, wherever it is on screen.
+fn click_anywhere(ui: &Ui, needle: &str) {
+    let (x, y) = find_anywhere(ui, needle);
+    click_at(ui, 0, x + 2, y + 1);
+}
+
+#[test]
+fn the_tab_bar_switches_opens_and_scrolls_tabs() {
+    let env = Env::new();
+    let repo = env.repo("app");
+    let ui = env.attach(&repo);
+    ui.prefix("c");
+    ui.wait_for(PROMPT);
+    ui.line("echo first-tab");
+    ui.prefix("t");
+    ui.wait_for("2 shell");
+    let tabs = || env.json(&repo, &["panes", "--json"]).as_array().unwrap().len();
+    // Its `+` opens another.
+    let (x, y) = find_anywhere(&ui, "2 shell  +");
+    click_at(&ui, 0, x + "2 shell  +".len() as u16, y + 1);
+    env.until("a third tab", || tabs() == 3);
+    ui.wait_for("3 shell");
+    // A click on one goes there; the wheel steps through them.
+    click_anywhere(&ui, "1 shell");
+    ui.wait_for("first-tab");
+    let (x, y) = find_anywhere(&ui, "1 shell");
+    ui.send(format!("\x1b[<65;{};{}M", x + 2, y + 1).as_bytes());
+    env.until("the wheel to step to tab 2", || !ui.screen().contains("first-tab"));
+    ui.send(format!("\x1b[<64;{};{}M", x + 2, y + 1).as_bytes());
+    ui.wait_for("first-tab");
+}
+
+#[test]
+fn the_empty_screens_items_are_clickable() {
+    let env = Env::new();
+    let repo = env.repo("app");
+    assert!(env.velmux(&repo, &["init"]).status.success());
+    let ui = env.attach(&repo);
+    click_anywhere(&ui, "claim a slot yourself");
+    ui.wait_for("branch for new slot");
+    ui.send(b"\x1b");
+    click_anywhere(&ui, "new Claude conversation");
+    ui.claude_id();
+}
+
+#[test]
+fn clicks_focus_panes_and_dragging_the_divider_resizes_them() {
+    let env = Env::new();
+    let repo = env.repo("app");
+    let ui = env.attach(&repo);
+    ui.prefix("c");
+    ui.wait_for(PROMPT);
+    ui.prefix("|");
+    let debug = || String::from_utf8_lossy(&env.velmux(&repo, &["debug"]).stdout).into_owned();
+    let focused = || debug().split_whitespace().nth(1).unwrap_or_default().to_string();
+    let width = || debug().split(" · ").find_map(|p| p.strip_prefix("parser ")).and_then(|s| s.split('x').next()).and_then(|w| w.parse::<u16>().ok()).unwrap_or(0);
+    env.until("the split", || env.json(&repo, &["panes", "--json"]).as_array().unwrap().len() == 2);
+    // The divider: the second `│` on a pane row (the first is the sidebar's).
+    let row = ui.screen().lines().nth(10).unwrap().to_string();
+    let divider = row.chars().enumerate().filter(|(_, c)| *c == '│').map(|(i, _)| i as u16).nth(1).unwrap();
+    let right = focused();
+    // A click in the left pane focuses it; one on the right pane's title bar, that one.
+    click_at(&ui, 0, divider - 10, 12);
+    env.until("the left pane focused", || focused() != right);
+    click_at(&ui, 0, divider + 10, 2);
+    env.until("the right pane focused", || focused() == right);
+    // Drag the divider left: the right pane widens.
+    let before = width();
+    ui.send(format!("\x1b[<0;{};12M", divider + 1).as_bytes());
+    ui.send(format!("\x1b[<32;{};12M", divider - 9).as_bytes());
+    ui.send(format!("\x1b[<0;{};12m", divider - 9).as_bytes());
+    env.until("the right pane to widen", || width() > before + 5);
+}
+
+#[test]
+fn double_and_triple_clicks_copy_a_word_and_a_line() {
+    let env = Env::new();
+    let repo = env.repo("app");
+    let ui = env.attach(&repo);
+    ui.prefix("c");
+    ui.wait_for(PROMPT);
+    ui.line("echo alpha-word beta");
+    // (The output line, not the command echoing it.)
+    env.until("the output", || ui.screen().lines().any(|l| l.trim_end().ends_with("│alpha-word beta")));
+    // Its first letter: just right of the sidebar's border.
+    let (x, y) = ui.screen().lines().enumerate().find_map(|(y, l)| l.trim_end().ends_with("│alpha-word beta").then(|| (l.chars().position(|c| c == '│').unwrap() as u16 + 1, y as u16))).unwrap();
+    let press = |n: usize| {
+        let mut bytes = String::new();
+        for _ in 0..n {
+            bytes.push_str(&format!("\x1b[<0;{};{}M\x1b[<0;{};{}m", x + 2, y + 1, x + 2, y + 1));
+        }
+        ui.send(bytes.as_bytes());
+    };
+    press(2);
+    ui.wait_for("copied to clipboard");
+    ui.wait_gone_text("copied to clipboard");
+    press(3);
+    ui.wait_for("copied to clipboard");
+}
+
+// (A POSIX shell's `printf` and `cat -v` play the full-screen program.)
+#[cfg(unix)]
+#[test]
+fn programs_get_clicks_when_they_take_the_mouse_and_arrows_for_the_wheel() {
+    let env = Env::new();
+    let repo = env.repo("app");
+    let ui = env.attach(&repo);
+    ui.prefix("c");
+    ui.wait_for(PROMPT);
+    // On the alternate screen without the mouse, the wheel scrolls it with arrow keys.
+    ui.line("printf '\\033[?1049h'; cat -v");
+    std::thread::sleep(Duration::from_millis(400));
+    ui.send(b"\x1b[<64;70;12M");
+    ui.wait_for("^[[A^[[A^[[A");
+    ui.send(b"\x03");
+    // A program that takes the mouse gets the click itself.
+    ui.line("printf '\\033[?1049l\\033[?1000h\\033[?1006h'; cat -v");
+    std::thread::sleep(Duration::from_millis(400));
+    click_at(&ui, 0, 70, 12);
+    ui.wait_for("^[[<0;");
+    ui.send(b"\x03");
+}
+
+#[test]
+fn the_sidebar_reorders_repos_by_drag_and_lists_agents() {
+    let env = Env::new();
+    let app = env.repo("app");
+    let api = env.repo("api");
+    drop(env.attach(&api));
+    let ui = env.attach(&app);
+    ui.wait_for(" api");
+    // A repo's row: its name alone in the sidebar's columns.
+    let row = |name: &str| ui.screen().lines().position(|l| l.chars().take(31).collect::<String>().trim_end() == format!(" {name}")).unwrap_or(usize::MAX);
+    let (first, second) = if row("app") < row("api") { ("app", "api") } else { ("api", "app") };
+    // Drag the second repo above the first.
+    let (x, from) = (3u16, row(second) as u16 + 1);
+    let to = row(first) as u16 + 1;
+    ui.send(format!("\x1b[<0;{x};{from}M").as_bytes());
+    ui.send(format!("\x1b[<32;{x};{}M", from - 1).as_bytes());
+    ui.send(format!("\x1b[<32;{x};{to}M").as_bytes());
+    ui.send(format!("\x1b[<0;{x};{to}m").as_bytes());
+    env.until("the repos to swap", || row(second) < row(first));
+    // The agents view lists conversations; a click on one goes to it.
+    ui.prefix("a");
+    ui.claude_id();
+    ui.prefix("c");
+    ui.wait_for(PROMPT);
+    ui.click_on("agents", false);
+    ui.wait_for("idle");
+    let focused = || env.json(&app, &["panes", "--json"]).as_array().unwrap().iter().find(|p| p["focused"] == true).and_then(|p| p["agent"].as_str().map(String::from));
+    assert_eq!(focused(), None, "the shell has focus");
+    ui.click_on("app › base", false);
+    env.until("the Claude focused", || focused().as_deref() == Some("claude"));
+    ui.click_on("spaces", false);
+    ui.wait_for("REPOS");
+}
+
+#[test]
+fn a_slot_dragged_onto_its_repo_leaves_its_workstream() {
+    let env = Env::new();
+    let app = env.repo("app");
+    assert!(env.velmux(&app, &["init"]).status.success());
+    assert!(env.velmux(&app, &["claim", "feat/back", "--no-fetch", "--no-install"]).status.success());
+    let ui = env.attach(&app);
+    ui.click_on("feat/back", true);
+    ui.click_on("add to workstream…", false);
+    ui.click_on("new workstream…", false);
+    ui.wait_for("name for the workstream");
+    ui.line("ws");
+    ui.wait_for("@1 app");
+    let (sx, sy) = ui.find("feat/back").unwrap();
+    let (_, ry) = ui.find("REPOS").unwrap();
+    ui.send(format!("\x1b[<0;{};{}M", sx + 2, sy + 1).as_bytes());
+    ui.send(format!("\x1b[<32;{};{}M", sx + 2, sy + 2).as_bytes());
+    ui.send(format!("\x1b[<32;{};{}M", sx + 2, ry + 1).as_bytes());
+    ui.send(format!("\x1b[<0;{};{}m", sx + 2, ry + 1).as_bytes());
+    ui.wait_gone_text("@1 app");
+    ui.wait_for("◇ ws");
+}
