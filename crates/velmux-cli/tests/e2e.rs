@@ -1950,7 +1950,13 @@ fn a_slot_syncs_from_its_keys_and_all_slots_from_the_repos_menu() {
     ui.wait_for("↓2");
     ui.click_on(" app", true);
     ui.click_on("sync all slots", false);
-    env.until("both synced", || env.slot(&app, "slot-1")["behind"] == 0 && env.slot(&app, "slot-2")["behind"] == 0);
+    let synced = || env.slot(&app, "slot-1")["behind"] == 0 && env.slot(&app, "slot-2")["behind"] == 0;
+    let start = std::time::Instant::now();
+    while !synced() {
+        // (Says how they stand, and what velmux said, if it never happens.)
+        assert!(start.elapsed() < common::WAIT, "both slots never synced: {} / {}\n{}", env.slot(&app, "slot-1"), env.slot(&app, "slot-2"), ui.screen());
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[test]
@@ -2068,7 +2074,8 @@ fn double_and_triple_clicks_copy_a_word_and_a_line() {
     let ui = env.attach(&repo);
     ui.prefix("c");
     ui.wait_for(PROMPT);
-    ui.line("echo alpha-word beta");
+    // (Quoted: PowerShell's echo puts each argument on its own line.)
+    ui.line("echo 'alpha-word beta'");
     // (The output line, not the command echoing it.)
     env.until("the output", || ui.screen().lines().any(|l| l.trim_end().ends_with("│alpha-word beta")));
     // Its first letter: just right of the sidebar's border.
