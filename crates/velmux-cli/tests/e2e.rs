@@ -2430,3 +2430,33 @@ fn an_empty_workstream_is_removed_from_the_command_line() {
     let none = remove("Spare");
     assert!(!none.status.success() && said(&none).contains("no workstream \"Spare\""));
 }
+
+#[test]
+fn freeing_a_merged_slot_frees_only_that_one() {
+    let env = Env::new();
+    let app = env.repo("app");
+    env.run_in(&app, "git remote add origin https://github.com/acme/app.git");
+    assert!(env.velmux(&app, &["init"]).status.success());
+    for b in ["feat/done", "feat/wip"] {
+        assert!(env.velmux(&app, &["claim", b, "--no-fetch", "--no-install"]).status.success());
+    }
+    let done = env.slot(&app, "slot-1");
+    env.run_in(Path::new(done["path"].as_str().unwrap()), "echo x > x && git add x && git commit -qm x");
+    let prs = r#"[{"headRefName":"feat/done","number":5,"url":"https://github.com/acme/app/pull/5","state":"MERGED","isDraft":false,"statusCheckRollup":[]}]"#;
+    std::fs::write(env.root.join("prs.json"), prs).unwrap();
+    let ui = env.attach(&app);
+    ui.wait_for("◆ Wip");
+    move_slot(&ui, "feat/done", Some("Pair"));
+    move_slot(&ui, "feat/wip", None);
+    ui.wait_for("@2 app");
+    // Its merged slot's `⏏ free`: that slot, not the whole workstream.
+    ui.click_on("⏏ free", false);
+    ui.wait_for("y yes");
+    let asked = ui.screen();
+    assert!(asked.contains("slot-1") && !asked.contains("2 slot(s)"), "{asked}");
+    ui.send(b"y");
+    env.until("slot-1 free", || env.slot(&app, "slot-1")["status"] == "free");
+    assert_eq!(env.slot(&app, "slot-2")["status"], "inuse", "the other slot stays");
+    ui.wait_for("◆ Pair");
+    ui.wait_for("▪ feat/wip");
+}
