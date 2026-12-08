@@ -5,6 +5,8 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
+## [0.25.2] - 2026-12-08
+
 ### Fixed
 
 - **update** on a Homebrew or cargo install opened its command in a pane
@@ -546,7 +548,8 @@ The first release.
   and CI status per slot, per-slot ports, and live restarts that keep every
   pane running.
 
-[Unreleased]: https://github.com/vincentvella/velmux/compare/v0.25.1...HEAD
+[Unreleased]: https://github.com/vincentvella/velmux/compare/v0.25.2...HEAD
+[0.25.2]: https://github.com/vincentvella/velmux/releases/tag/v0.25.2
 [0.25.1]: https://github.com/vincentvella/velmux/releases/tag/v0.25.1
 [0.25.0]: https://github.com/vincentvella/velmux/releases/tag/v0.25.0
 [0.24.0]: https://github.com/vincentvella/velmux/releases/tag/v0.24.0
