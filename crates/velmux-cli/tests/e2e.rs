@@ -1298,8 +1298,10 @@ fn a_released_workstream_comes_back_whole() {
     // In the folder it had, its Claude resumed: the same conversation.
     assert_eq!(env.ws_dir(&app, "pair"), dir);
     env.until("its links back", || velmux_pool::sys::read_link(&dir.join("api")).is_ok());
-    ui.click_on("◇ pair", false);
-    ui.wait_for(&format!("FAKE-CLAUDE id={id}"));
+    // (Asked of velmux, not clicked: the sidebar is still settling as its slots come back.)
+    env.until("its Claude resumed in it", || {
+        env.json(&app, &["panes", "--json"]).as_array().unwrap().iter().any(|p| p["workstream"] == "pair" && p["session"].as_str().is_some_and(|s| s.contains(&id)))
+    });
 }
 
 #[test]
