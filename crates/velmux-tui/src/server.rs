@@ -3197,10 +3197,20 @@ impl App {
                     let _ = tx.send(Event::Updated { job, result });
                 });
             }
+            // Homebrew, cargo: their own command, in the background (it used
+            // to open a pane where you were working).
             install => {
-                if let Some(cmd) = install.command() {
-                    self.open_command_tab("update", cmd);
-                }
+                let Some(cmd) = install.command() else { return };
+                let Ok(log) = paths::state_dir().map(|d| d.join("update.log")) else { return };
+                let how = if matches!(install, Install::Homebrew) { "Homebrew" } else { "cargo" };
+                self.job_seq += 1;
+                let job = format!("update {}", self.job_seq);
+                self.jobs.push((job.clone(), format!("updating to {} via {how}", latest.version)));
+                let tx = self.events.clone();
+                std::thread::spawn(move || {
+                    let result = crate::update::run_command(cmd, &log).map(|_| latest.version.clone()).map_err(|e| format!("{e:#}"));
+                    let _ = tx.send(Event::Updated { job, result });
+                });
             }
         }
     }
