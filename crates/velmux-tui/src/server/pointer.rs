@@ -485,10 +485,14 @@ impl App {
             self.go_to(ws);
             return self.run(Action::ReleaseWorkstream);
         }
-        // `⏏ free` on a merged slot hands it back (asking first).
+        // `⏏ free` on a merged slot hands it back (asking first): that slot,
+        // though going there shows its workstream (as a menu item does).
         if let Some(loc) = ui::free_at(self, self.size.0, self.size.1, x, y) {
-            self.go_to(loc);
-            return self.run(Action::RemovePlace);
+            self.go_to(loc.clone());
+            self.acting_on = Some(loc);
+            self.run(Action::RemovePlace);
+            self.acting_on = None;
+            return;
         }
         // A PR number opens the PR.
         if let Some((.., url)) = ui::sidebar_links(self, self.size.0, self.size.1).into_iter().find(|&(ly, lx, w, _)| ly == y && (lx..lx + w).contains(&x)) {

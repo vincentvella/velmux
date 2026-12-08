@@ -5,6 +5,12 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
+### Fixed
+
+- `⏏ free` on a merged slot in a workstream holding several offered to
+  release the whole workstream; it frees that slot (the workstream's only
+  slot still releases the workstream).
+
 ## [0.25.0] - 2026-12-08
 
 ### Added
