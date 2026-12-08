@@ -20,7 +20,7 @@ impl App {
                 self.release_workstream(loc);
                 return format!("releasing the workstream {name}; this conversation is back where it started");
             }
-            let cwd = self.pane(pane).and_then(|p| p.fg.cwd.clone());
+            let cwd = self.pane(pane).and_then(Pane::working_dir);
             let hit = members.into_iter().find(|m| self.loc_cwd(m).zip(cwd.as_ref()).is_some_and(|(dir, cwd)| cwd.starts_with(dir)));
             let Some(slot) = hit else {
                 return format!("error: {name} has several slots; release the workstream from its menu, or run this from inside the slot to release");

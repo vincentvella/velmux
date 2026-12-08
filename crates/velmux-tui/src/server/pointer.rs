@@ -513,7 +513,13 @@ impl App {
                 self.full_redraw = true;
                 return;
             }
-            // The `+` at the right of the workstreams heading.
+            // The `+` at the right of the scratch and workstreams headings.
+            ui::Row::ScratchHeading => {
+                if x + 4 >= side {
+                    self.new_session();
+                }
+                return;
+            }
             ui::Row::WorkstreamsHeading => {
                 if x + 4 >= side {
                     self.mode = Mode::Prompt { label: "name for the workstream".into(), input: String::new(), purpose: PromptFor::NewWorkstream(None) };

@@ -11,12 +11,14 @@ WORKSTREAMS                +
       @2 webapp · #142✓
     ▣ feat/saved-cards
       @1 api · ↓3
-  ◇ scratch                ○
   ◌ checkout   2 branches · 3h
 
 REPOS
  webapp            3 free
    ◆ base
+
+SCRATCH                    +
+  ◇ scratch                ○
 ```
 
 A slot shows only under its workstream. A workstream's row sums up its slots'
@@ -34,11 +36,12 @@ notification) and its row shows **⏏ release**: a click hands it all back.
   the Claude moves into it as its one Claude.
 - **You claim a slot** (`<prefix> n`, a repo's menu): a workstream of its own,
   with its Claude started.
-- **A scratch session** (`<prefix> S`, or the `+` on the Workstreams heading
-  for one with a name of your choosing) is a workstream with no slots yet. Its
-  Claude talks, plans and explores, and claims the first slot (`velmux claim
-  <branch> --repo <repo>`) as soon as the work belongs in a repo; the session
-  then is that change's workstream.
+- **A scratch session** (`<prefix> S`, the `+` on the Scratch heading, or the
+  `+` on the Workstreams heading for one with a name of your choosing) is a
+  workstream with no slots yet, listed under **Scratch**. Its Claude talks,
+  plans and explores, and claims the first slot (`velmux claim <branch> --repo
+  <repo>`) as soon as the work belongs in a repo; the session then moves up
+  among the workstreams, as that change's.
 - A slot claimed outside velmux (`velmux claim` in a plain terminal) gets a
   workstream of its own the next time velmux looks.
 

@@ -19,16 +19,18 @@ From the top:
   4m`), and for Claude how full its context is (`84k context`): the ones that need you first, under **Needs you**, then the rest under
   their workstream or repo. Click one to jump to it.
 
-The spaces view has two sections:
+The spaces view has three sections:
 
 - **Workstreams** (`◇`): every piece of work, each with its one Claude and the
   **slots** it holds (`▣`, the branch on the first line, its repo and `@N`, how
   it stands against the base and its PR on the second), from any repos. Slots
   only show here, under their workstream. Released work waits as a **parked**
-  workstream (`◌`). A workstream with no slots yet is a scratch session
-  (`<prefix> S`). The heading's `+` starts one; see [Workstreams](workstreams.md).
+  workstream (`◌`). The heading's `+` starts one; see [Workstreams](workstreams.md).
 - **Repos**: each repo's checkout (`◆ base`), with its free slots a count on
   the repo's line.
+- **Scratch**: sessions not tied to a repo yet (workstreams with no slots).
+  The heading's `+` (or `<prefix> S`) starts one; once its Claude claims a
+  slot to write code, it moves up among the workstreams.
 
 Each row shows its agents' states on the right:
 

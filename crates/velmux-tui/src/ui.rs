@@ -49,6 +49,8 @@ pub enum Row {
     Project(usize),
     /// The workstreams' heading, with a `+` for a new one.
     WorkstreamsHeading,
+    /// The scratch sessions' heading, with a `+` for a new one.
+    ScratchHeading,
     /// A parked workstream (index into `App::parked_workstreams`).
     ParkedWorkstream(usize),
     Location(Loc),
@@ -164,16 +166,18 @@ pub fn rows(app: &App) -> Vec<Row> {
 }
 
 /// The sidebar, top to bottom: the workstreams, each with the slots it holds
-/// (from any repo), and the older scratch sessions with them; the parked
-/// ones; then each repo as its base checkout, its free slots a count on its
-/// line. Slots show only under their workstream. Nothing collapses, so moving
-/// around never changes the layout.
+/// (from any repo), and the parked ones; each repo as its base checkout, its
+/// free slots a count on its line; then the scratch sessions (workstreams
+/// with no slots yet, and older plain-folder ones), until their Claude claims
+/// a slot. Slots show only under their workstream. Nothing collapses, so
+/// moving around never changes the layout.
 pub fn display_rows(app: &App) -> Vec<Row> {
     let mut out = Vec::new();
     let repos: Vec<usize> = app.ordered_projects().into_iter().filter(|&p| !app.projects[p].is_unclassified()).collect();
     // Workstreams first, each with its slots (from any repo); its `+` starts one.
     out.push(Row::WorkstreamsHeading);
-    for ws in app.workstreams() {
+    let (work, scratch): (Vec<Loc>, Vec<Loc>) = app.workstreams().into_iter().partition(|ws| !app.members(ws).is_empty());
+    for ws in work {
         let members = app.members(&ws);
         out.push(Row::Location(ws));
         for m in members {
@@ -181,14 +185,6 @@ pub fn display_rows(app: &App) -> Vec<Row> {
             out.push(Row::Detail(m));
         }
     }
-    // Scratch sessions from before workstreams took their place.
-    out.extend(
-        app.projects
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.is_unclassified() && !p.removed)
-            .flat_map(|(i, p)| p.folders.iter().filter(|f| f.members.is_none()).map(move |f| Row::Location(Loc { project: i, slot: Some(f.id.clone()) }))),
-    );
     // Released ones with work still parked, to bring back whole.
     out.extend((0..app.parked_workstreams.len()).filter(|&i| !app.parked_branches(i).is_empty()).map(Row::ParkedWorkstream));
     if !repos.is_empty() {
@@ -199,6 +195,18 @@ pub fn display_rows(app: &App) -> Vec<Row> {
         out.push(Row::Project(p));
         out.push(Row::Location(Loc { project: p, slot: None }));
     }
+    // Always there: its `+` starts a scratch session.
+    out.push(Row::Blank);
+    out.push(Row::ScratchHeading);
+    out.extend(scratch.into_iter().map(Row::Location));
+    // Older ones: plain folders, from before scratch sessions were workstreams.
+    out.extend(
+        app.projects
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.is_unclassified())
+            .flat_map(|(i, p)| p.folders.iter().filter(|f| f.members.is_none()).map(move |f| Row::Location(Loc { project: i, slot: Some(f.id.clone()) }))),
+    );
     out
 }
 
@@ -684,8 +692,9 @@ pub fn draw(app: &App, buf: &mut Buffer) -> Option<Position> {
             Row::Divider => {
                 buf.set_string(1, y, "─".repeat(side.saturating_sub(2) as usize), dim);
             }
-            Row::WorkstreamsHeading => {
-                buf.set_stringn(1, y, "WORKSTREAMS", side.saturating_sub(4) as usize, dim.add_modifier(Modifier::BOLD));
+            Row::WorkstreamsHeading | Row::ScratchHeading => {
+                let title = if matches!(row, Row::ScratchHeading) { "SCRATCH" } else { "WORKSTREAMS" };
+                buf.set_stringn(1, y, title, side.saturating_sub(4) as usize, dim.add_modifier(Modifier::BOLD));
                 buf.set_string(side.saturating_sub(3), y, "+", Style::new().fg(t.accent).add_modifier(Modifier::BOLD));
             }
             Row::Project(p) => {

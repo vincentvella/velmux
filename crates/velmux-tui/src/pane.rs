@@ -483,6 +483,12 @@ impl Pane {
         })
     }
 
+    /// Where its program is working: the foreground's folder, else (where
+    /// that can't be read, as on Windows) the folder it was opened in.
+    pub fn working_dir(&self) -> Option<std::path::PathBuf> {
+        self.fg.cwd.clone().or_else(|| self.cwd_override.clone())
+    }
+
     /// The pane's history as replayable terminal text, oldest first: the
     /// scrollback, then (`with_screen`, main screen only) the visible rows.
     pub fn history_formatted(&mut self, with_screen: bool) -> String {

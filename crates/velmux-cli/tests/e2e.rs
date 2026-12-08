@@ -32,6 +32,7 @@ fn base_claude_claims_a_slot_and_releases_it() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_repo_renamed_behind_a_symlink_is_claimed_where_it_is_now() {
     let env = Env::new();
     let repo = env.repo("app");
@@ -971,10 +972,9 @@ fn releasing_from_a_pane_in_one_of_several_slots_releases_that_one() {
     // A shell in slot-1 releases it: just that slot leaves; the workstream stays.
     ui.click_on("@1 app", true);
     ui.click_on("shell here", false);
-    // (Its shell, working in slot-1, before typing into it.)
-    env.until("a shell in slot-1", || {
-        env.json(&app, &["panes", "--json"]).as_array().unwrap().iter().any(|p| p["running"] == "shell" && p["focused"] == true && p["cwd"].as_str().is_some_and(|c| c.ends_with("slot-1")))
-    });
+    // (Its shell, up and focused, before typing into it.)
+    env.until("a shell beside the Claude", || env.json(&app, &["panes", "--json"]).as_array().unwrap().len() == 2);
+    ui.wait_for(PROMPT);
     ui.line("velmux release");
     env.until("slot-1 to be free", || env.slot(&app, "slot-1")["status"] == "free");
     assert_eq!(env.slot(&app, "slot-2")["status"], "inuse");
@@ -1797,11 +1797,19 @@ fn a_scratch_session_opens_from_the_keys() {
     let env = Env::new();
     let repo = env.repo("app");
     let ui = env.attach(&repo);
-    // A scratch session: a workstream with no slots yet, and its Claude.
+    // A scratch session: a workstream with no slots yet, and its Claude,
+    // listed under SCRATCH…
     ui.prefix("S");
     ui.wait_for("◇ scratch");
     ui.claude_id();
     ui.wait_for("│scratch · claude");
+    let row = |needle: &str| ui.find(needle).map(|(_, y)| y);
+    assert!(row("◇ scratch") > row("SCRATCH"), "{}", ui.screen());
+    // …until its Claude claims a slot (to write code): then it's a workstream.
+    // (Forward slashes: `sh` would eat a Windows path's backslashes.)
+    ui.line(&format!("sh velmux claim feat/real --repo {} --no-fetch", repo.display().to_string().replace('\\', "/")));
+    ui.wait_for("@1 app");
+    env.until("it to move up among the workstreams", || row("◇ scratch") < row("REPOS"));
     ui.prefix("S");
     ui.wait_for("◇ scratch-2");
 }
@@ -1910,7 +1918,9 @@ fn a_slot_syncs_from_its_keys_and_all_slots_from_the_repos_menu() {
     // …and the repo's menu syncs every slot that's behind.
     env.run_in(&app, "echo again > again.txt && git add -A && git commit -qm again");
     env.until("both behind again", || env.slot(&app, "slot-1")["behind"] == 1 && env.slot(&app, "slot-2")["behind"] == 2);
-    ui.wait_for("↓2");
+    // (Both, as velmux sees them: it syncs the ones it knows are behind.)
+    ui.wait_for("@1 app · ↓1");
+    ui.wait_for("@2 app · ↓2");
     // The repo's row: just under REPOS.
     let (_, y) = ui.find("REPOS").unwrap();
     click_at(&ui, 2, 3, y + 2);

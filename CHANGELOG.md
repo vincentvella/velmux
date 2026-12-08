@@ -16,9 +16,10 @@ What changed in each release of velmux. Each version links to its release
 - A workstream has one tab: shells and editors open as splits in it, and
   **shell here** on a slot opens one working in that slot, with its `$PORT`.
   Checkouts keep their tabs.
-- Scratch sessions are workstreams with no slots: their Claude is told to
-  claim a slot (`velmux claim <branch> --repo <repo>`) before changing a repo's
-  code, which makes the session that change's workstream.
+- Scratch sessions are workstreams with no slots, listed under Scratch: their
+  Claude is told to claim a slot (`velmux claim <branch> --repo <repo>`) before
+  changing a repo's code, and once it does the session moves up among the
+  workstreams.
 - Parked work comes back as a parked workstream; **discard its parked
   changes…** replaces "forget it". A slot's menu has **move to workstream…**
   (and **move to its own workstream** when its workstream holds several).

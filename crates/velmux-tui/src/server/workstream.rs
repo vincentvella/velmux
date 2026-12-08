@@ -117,7 +117,7 @@ impl App {
     /// none: the one whose slot the pane is working in, else its only repo.
     fn default_repo(&self, ws: &Loc, pane: u64) -> Option<usize> {
         let members = self.members(ws);
-        let cwd = self.pane(pane).and_then(|p| p.fg.cwd.clone());
+        let cwd = self.pane(pane).and_then(Pane::working_dir);
         if let Some(m) = members.iter().find(|m| self.loc_cwd(m).zip(cwd.as_ref()).is_some_and(|(d, c)| c.starts_with(d))) {
             return Some(m.project);
         }
@@ -138,7 +138,7 @@ impl App {
         if members.len() == 1 {
             return members.into_iter().next();
         }
-        let cwd = self.focused().and_then(|p| p.fg.cwd.clone())?;
+        let cwd = self.focused().and_then(Pane::working_dir)?;
         members.into_iter().find(|m| self.loc_cwd(m).is_some_and(|d| cwd.starts_with(&d)))
     }
 
