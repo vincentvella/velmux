@@ -72,7 +72,7 @@ impl App {
 
     /// The current slot's branch and its PR, if it has one.
     pub(super) fn current_pr(&self) -> (Option<Loc>, Option<String>, Option<velmux_pool::gh::Pr>) {
-        let Some(loc) = self.current_loc() else { return (None, None, None) };
+        let Some(loc) = self.slot_here() else { return (None, None, None) };
         let project = &self.projects[loc.project];
         let branch = loc.slot.as_ref().and_then(|id| project.slots.iter().find(|s| &s.id == id)).and_then(|s| s.branch.clone());
         let pr = branch.as_ref().and_then(|b| project.prs.get(b)).cloned();
@@ -112,7 +112,9 @@ impl App {
             _ => {
                 // Hand the failures to the slot's Claude, as if you'd typed it.
                 let Some(loc) = loc else { return };
-                let Some(pane) = self.panes.iter_mut().find(|p| p.loc == loc && (p.agent.is_some() || p.session.is_some())) else {
+                // (A workstream's slot: its workstream's Claude.)
+                let ws = self.workstream_of(&loc);
+                let Some(pane) = self.panes.iter_mut().find(|p| (p.loc == loc || Some(&p.loc) == ws.as_ref()) && (p.agent.is_some() || p.session.is_some())) else {
                     return self.say("no Claude in this slot to send it to");
                 };
                 let failed = if pr.failed.is_empty() { "some checks".to_string() } else { pr.failed.join(", ") };
@@ -145,7 +147,7 @@ impl App {
 
     /// `http://localhost:<port>` for the current slot, in the default browser.
     pub(super) fn open_browser(&mut self) {
-        let Some(port) = self.current_loc().and_then(|l| self.loc_port(&l)) else {
+        let Some(port) = self.slot_here().and_then(|l| self.loc_port(&l)) else {
             return self.say("only slots have their own port (see [ports] in the config)");
         };
         self.open_url(&format!("http://localhost:{port}"));

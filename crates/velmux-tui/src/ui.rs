@@ -47,12 +47,8 @@ pub fn content_rect(outer: Rect, titled: bool) -> Rect {
 /// One row of [`rows`] (navigation order) or of the sidebar.
 pub enum Row {
     Project(usize),
-    /// The scratch sessions' heading, with a `+` for a new one.
-    SessionsDivider,
     /// The workstreams' heading, with a `+` for a new one.
     WorkstreamsHeading,
-    /// A parked branch: (project, index into its `parked`).
-    Parked(usize, usize),
     /// A parked workstream (index into `App::parked_workstreams`).
     ParkedWorkstream(usize),
     Location(Loc),
@@ -167,17 +163,16 @@ pub fn rows(app: &App) -> Vec<Row> {
     out
 }
 
-/// The sidebar, top to bottom: each repo (its name, then its base and claimed
-/// slots), then a divider and the folders outside any repo. Nothing collapses,
-/// so moving around never changes the layout; free slots are a count on the
-/// repo's line rather than rows of their own.
+/// The sidebar, top to bottom: the workstreams, each with the slots it holds
+/// (from any repo), and the older scratch sessions with them; the parked
+/// ones; then each repo as its base checkout, its free slots a count on its
+/// line. Slots show only under their workstream. Nothing collapses, so moving
+/// around never changes the layout.
 pub fn display_rows(app: &App) -> Vec<Row> {
     let mut out = Vec::new();
     let repos: Vec<usize> = app.ordered_projects().into_iter().filter(|&p| !app.projects[p].is_unclassified()).collect();
     // Workstreams first, each with its slots (from any repo); its `+` starts one.
-    if !repos.is_empty() {
-        out.push(Row::WorkstreamsHeading);
-    }
+    out.push(Row::WorkstreamsHeading);
     for ws in app.workstreams() {
         let members = app.members(&ws);
         out.push(Row::Location(ws));
@@ -186,6 +181,14 @@ pub fn display_rows(app: &App) -> Vec<Row> {
             out.push(Row::Detail(m));
         }
     }
+    // Scratch sessions from before workstreams took their place.
+    out.extend(
+        app.projects
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.is_unclassified() && !p.removed)
+            .flat_map(|(i, p)| p.folders.iter().filter(|f| f.members.is_none()).map(move |f| Row::Location(Loc { project: i, slot: Some(f.id.clone()) }))),
+    );
     // Released ones with work still parked, to bring back whole.
     out.extend((0..app.parked_workstreams.len()).filter(|&i| !app.parked_branches(i).is_empty()).map(Row::ParkedWorkstream));
     if !repos.is_empty() {
@@ -195,28 +198,7 @@ pub fn display_rows(app: &App) -> Vec<Row> {
     for p in repos {
         out.push(Row::Project(p));
         out.push(Row::Location(Loc { project: p, slot: None }));
-        for s in &app.projects[p].slots {
-            let loc = Loc { project: p, slot: Some(s.id.clone()) };
-            // A workstream's slots are listed under it instead.
-            if (s.status == Status::InUse || app.views.contains_key(&loc)) && app.workstream_of(&loc).is_none() {
-                out.push(Row::Location(loc.clone()));
-                out.push(Row::Detail(loc));
-            }
-        }
-        // A parked workstream's branches are listed with it.
-        out.extend((0..app.projects[p].parked.len()).filter(|&i| !app.in_parked_workstream(p, &app.projects[p].parked[i].branch)).map(|i| Row::Parked(p, i)));
     }
-    let folders: Vec<Loc> = app
-        .projects
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.is_unclassified())
-        .flat_map(|(i, p)| p.folders.iter().filter(|f| f.members.is_none()).map(move |f| Loc { project: i, slot: Some(f.id.clone()) }))
-        .collect();
-    // Always there: its `+` starts a scratch session.
-    out.push(Row::Blank);
-    out.push(Row::SessionsDivider);
-    out.extend(folders.into_iter().map(Row::Location));
     out
 }
 
@@ -356,35 +338,6 @@ fn rollup_of<'a>(t: &Theme, panes: impl Iterator<Item = &'a Pane>) -> Vec<(&'sta
 }
 
 
-/// One location row: glyph, label (name, branch or folder), a dim slot number,
-/// and its agents' states on the right. The current one gets a highlight bar.
-/// `◌ feat/login   2 files · 3h`: work waiting on a branch, dimmed.
-fn draw_parked_row(app: &App, project: usize, parked: &velmux_pool::ParkedView, y: u16, side: u16, buf: &mut Buffer) {
-    let t = &app.theme;
-    let dim = Style::new().fg(t.dim);
-    let now = velmux_pool::state::now();
-    let right_edge = side.saturating_sub(1);
-    let merged = app.projects[project].prs.get(&parked.branch).is_some_and(|pr| pr.state == velmux_pool::gh::PrState::Merged);
-    let full = if merged { format!("merged · {}", parked.age(now)) } else { format!("{} · {}", parked.what(), parked.age(now)) };
-    let x = 3;
-    buf.set_string(x, y, "◌", dim);
-    let label_x = x + 2;
-    // Room permitting, what's waiting and how long; else just the age.
-    let room = right_edge.saturating_sub(label_x) as usize;
-    let branch_w = parked.branch.chars().count();
-    let right = if branch_w + 2 + full.chars().count() <= room { full } else { parked.age(now) };
-    let right_w = right.chars().count();
-    let room_for_label = room.saturating_sub(right_w + 1);
-    let shown: String = if branch_w > room_for_label {
-        parked.branch.chars().take(room_for_label.saturating_sub(1)).chain(std::iter::once('…')).collect()
-    } else {
-        parked.branch.clone()
-    };
-    buf.set_string(label_x, y, &shown, Style::new().fg(t.text2).add_modifier(Modifier::ITALIC));
-    // Parked a long while: worth resuming, or discarding (the repo's menu).
-    let style = if parked.is_old(now) { Style::new().fg(t.alert) } else { dim };
-    buf.set_string(right_edge.saturating_sub(right_w as u16), y, &right, style);
-}
 
 /// `◌ checkout   2 branches · 3h`: a released workstream with work parked.
 fn draw_parked_workstream(app: &App, i: usize, y: u16, side: u16, buf: &mut Buffer) {
@@ -731,9 +684,8 @@ pub fn draw(app: &App, buf: &mut Buffer) -> Option<Position> {
             Row::Divider => {
                 buf.set_string(1, y, "─".repeat(side.saturating_sub(2) as usize), dim);
             }
-            Row::SessionsDivider | Row::WorkstreamsHeading => {
-                let title = if matches!(row, Row::SessionsDivider) { "SCRATCH" } else { "WORKSTREAMS" };
-                buf.set_stringn(1, y, title, side.saturating_sub(4) as usize, dim.add_modifier(Modifier::BOLD));
+            Row::WorkstreamsHeading => {
+                buf.set_stringn(1, y, "WORKSTREAMS", side.saturating_sub(4) as usize, dim.add_modifier(Modifier::BOLD));
                 buf.set_string(side.saturating_sub(3), y, "+", Style::new().fg(t.accent).add_modifier(Modifier::BOLD));
             }
             Row::Project(p) => {
@@ -750,7 +702,6 @@ pub fn draw(app: &App, buf: &mut Buffer) -> Option<Position> {
             }
             Row::Location(loc) => draw_location_row(app, &loc, y, side, current.as_ref() == Some(&loc), buf),
             Row::Detail(loc) => draw_location_detail(app, &loc, y, side, current.as_ref() == Some(&loc), buf),
-            Row::Parked(p, i) => draw_parked_row(app, p, &app.projects[p].parked[i], y, side, buf),
             Row::ParkedWorkstream(i) => draw_parked_workstream(app, i, y, side, buf),
             Row::Pane(_) | Row::Blank => {}
             Row::TopBar => {
@@ -1231,10 +1182,10 @@ pub fn empty_screen(app: &App, loc: Option<&Loc>) -> (String, Vec<&'static str>,
         Some(l) if app.is_workstream(l) => (
             app.loc_name(l),
             vec![
-                "a workstream: slots from one or more repos, worked on together.",
-                "Its folder links to each slot (one subfolder per repo), so an agent",
-                "here reaches them all. Claim a slot into it, add one from a slot's",
-                "menu, or let the agent: velmux claim <branch> --repo <repo>.",
+                "a workstream: one piece of work, with its Claude and slots from any repos.",
+                "Its folder links to each slot (one subfolder per repo), so its Claude",
+                "reaches them all. Claim a slot into it, move one in from a slot's",
+                "menu, or let its Claude: velmux claim <branch> --repo <repo>.",
             ],
             vec![
                 item('n', "claim a slot in a repo", A::ClaimIntoWorkstream(u8::MAX)),

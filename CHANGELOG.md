@@ -5,18 +5,27 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
-### Fixed
-
-- Text cut off in a pane that narrowed (a split opened, the window shrank)
-  stayed cut off when it widened again, leaving ragged narrow columns of
-  output. Panes now re-wrap their lines and scrollback on resize, as a
-  terminal does, and saved history keeps wrapped lines whole so it re-wraps
-  when restored.
-- On Windows, `velmux move <path>` into a slot landed in the repo's checkout
-  instead: the path kept Windows' `\\?\` prefix and matched no slot.
-
 ### Changed
 
+- **Workstreams are how you work.** Every piece of work is a workstream: one
+  Claude, one tab, and slots from any repos. A Claude claiming a slot from a
+  repo's checkout makes a workstream (named after the branch) and moves into it
+  as its Claude; a slot you claim yourself gets one too, with its Claude
+  started; a slot claimed outside velmux is wrapped in one. The sidebar lists
+  workstreams (slots only show under theirs) and each repo as its checkout.
+- A workstream has one tab: shells and editors open as splits in it, and
+  **shell here** on a slot opens one working in that slot, with its `$PORT`.
+  Checkouts keep their tabs.
+- Scratch sessions are workstreams with no slots: their Claude is told to
+  claim a slot (`velmux claim <branch> --repo <repo>`) before changing a repo's
+  code, which makes the session that change's workstream.
+- Parked work comes back as a parked workstream; **discard its parked
+  changes…** replaces "forget it". A slot's menu has **move to workstream…**
+  (and **move to its own workstream** when its workstream holds several).
+- `velmux release` from a workstream's Claude releases the workstream when it
+  holds one slot, else the slot the pane is working in. In a workstream,
+  `velmux claim` without `--repo` uses the repo it's working in (or its only
+  one), and `<prefix> 0` goes to that repo's checkout.
 - A workstream has one Claude: it starts when the workstream is made, and
   asking for another there (or in one of its slots) shows that one. A slot
   joining with a Claude of its own has that conversation parked, back when the
@@ -26,6 +35,16 @@ What changed in each release of velmux. Each version links to its release
   with a `CLAUDE.md` that names the slots and imports each repo's own. A
   released workstream keeps its folder while it's parked, and resuming it
   resumes its Claude there. Existing workstreams keep their folders.
+
+### Fixed
+
+- Text cut off in a pane that narrowed (a split opened, the window shrank)
+  stayed cut off when it widened again, leaving ragged narrow columns of
+  output. Panes now re-wrap their lines and scrollback on resize, as a
+  terminal does, and saved history keeps wrapped lines whole so it re-wraps
+  when restored.
+- On Windows, `velmux move <path>` into a slot landed in the repo's checkout
+  instead: the path kept Windows' `\\?\` prefix and matched no slot.
 
 ## [0.22.1] - 2026-11-07
 

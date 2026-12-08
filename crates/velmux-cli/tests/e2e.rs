@@ -15,22 +15,23 @@ fn base_claude_claims_a_slot_and_releases_it() {
     let ui = env.attach(&repo);
     ui.prefix("a");
     let id = ui.claude_id();
+    // Its claim makes a workstream, with it as its Claude.
     ui.line("claim feat/e2e");
     ui.wait_for("claimed ");
-    ui.wait_for("▣ feat/e2e");
+    ui.wait_for("◇ feat/e2e");
     ui.wait_for("@1");
     let slot = env.slot(&repo, "slot-1");
     assert_eq!((slot["status"].as_str(), slot["branch"].as_str()), (Some("inuse"), Some("feat/e2e")));
-    ui.wait_for("slot-1 · feat/e2e");
-
+    ui.wait_for("│feat/e2e · claude");
+    // Released (its only slot), it's back in the checkout.
     ui.line("release");
     env.until("slot-1 to be free", || env.slot(&repo, "slot-1")["status"] == "free");
     ui.wait_for("app › base");
+    ui.wait_gone_text("◇ feat/e2e");
     assert!(ui.screen().contains(&format!("FAKE-CLAUDE id={id}")), "the same conversation, back in the base");
 }
 
 #[test]
-#[cfg(unix)]
 fn a_repo_renamed_behind_a_symlink_is_claimed_where_it_is_now() {
     let env = Env::new();
     let repo = env.repo("app");
@@ -44,7 +45,7 @@ fn a_repo_renamed_behind_a_symlink_is_claimed_where_it_is_now() {
     let renamed = ws.join("renamed");
     ui.line("claim feat/moved --no-fetch --no-install");
     ui.wait_for("claimed ");
-    ui.wait_for("renamed › slot-1 · feat/moved");
+    ui.wait_for("@1 renamed");
     let slot = env.slot(&renamed, "slot-1");
     assert_eq!((slot["status"].as_str(), slot["branch"].as_str()), (Some("inuse"), Some("feat/moved")));
     // pool.lock only: the old project, still open, locks it to read status.
@@ -108,7 +109,7 @@ fn a_pane_claims_one_slot_at_a_time() {
     let said = String::from_utf8_lossy(&second.stderr);
     assert!(!second.status.success() && said.contains("still running"), "{said}");
     assert!(first.wait().unwrap().success());
-    ui.wait_for("slot-1 · feat/a");
+    ui.wait_for("│feat/a · shell");
     assert!(!on("feat/b"));
 }
 
@@ -121,6 +122,7 @@ fn panes_says_where_every_pane_is_and_closes_one() {
     let id = ui.claude_id();
     ui.line("claim feat/where --no-fetch");
     ui.wait_for("claimed ");
+    ui.wait_for("│feat/where · claude");
     ui.prefix("|");
     ui.wait_for(PROMPT);
     // (Until its shell is up, something else may be in front of it.)
@@ -130,14 +132,14 @@ fn panes_says_where_every_pane_is_and_closes_one() {
     let list = panes.as_array().unwrap();
     assert_eq!(list.len(), 2, "{panes}");
     let claude = list.iter().find(|p| p["agent"] == "claude").unwrap();
-    assert_eq!((claude["slot"].as_str(), claude["branch"].as_str(), claude["session"].as_str()), (Some("slot-1"), Some("feat/where"), Some(id.as_str())));
-    assert_eq!(claude["place"], "app › slot-1 · feat/where");
+    assert_eq!((claude["workstream"].as_str(), claude["session"].as_str()), (Some("feat/where"), Some(id.as_str())));
+    assert_eq!(claude["place"], "feat/where");
     let shell = list.iter().find(|p| p["agent"].is_null()).unwrap();
-    assert_eq!((shell["running"].as_str(), shell["focused"].as_bool()), (Some("shell"), Some(true)));
+    assert_eq!((shell["running"].as_str(), shell["focused"].as_bool(), shell["workstream"].as_str()), (Some("shell"), Some(true), Some("feat/where")));
     // The table marks the pane it's run from.
     let out = env.velmux(&repo, &["panes"]);
     let text = String::from_utf8_lossy(&out.stdout).to_string();
-    assert!(text.contains("app › slot-1 · feat/where") && text.contains("claude, "), "{text}");
+    assert!(text.contains("feat/where") && text.contains("claude, "), "{text}");
     // Closing one by its number.
     let n = shell["pane"].as_u64().unwrap().to_string();
     assert!(env.velmux(&repo, &["close-pane", &n]).status.success());
@@ -258,22 +260,24 @@ fn parked_work_resumes_with_its_claude() {
     ui.line("sh echo wip > wip.txt");
     ui.wait_for("ran true");
     ui.line("release");
-    ui.wait_for("feat/park");
-    ui.wait_for("1 file");
+    // Parked: a parked workstream, to bring back whole.
+    ui.wait_for("◌ feat/park");
     let parked = env.json(&repo, &["parked", "--json"]);
     assert_eq!(parked[0]["branch"], "feat/park");
     assert_eq!(parked[0]["sessions"][0], id.as_str());
 
     // Its Claude is still open (back in the base): resuming moves it over.
-    ui.click_on("feat/park", false);
-    ui.wait_for("resume in a slot");
+    ui.click_on("◌ feat/park", false);
+    ui.wait_for("resume workstream");
     ui.send(b"\r");
-    ui.wait_for("resumed feat/park");
-    let slot = env.json(&repo, &["status", "--json"]).as_array().unwrap().iter().find(|s| s["branch"] == "feat/park").cloned().unwrap();
-    assert!(Path::new(slot["path"].as_str().unwrap()).join("wip.txt").exists(), "stash restored");
-    let screen = ui.wait_for("· feat/park :30");
+    ui.wait_for("◇ feat/park");
+    env.until("the stash restored", || {
+        env.json(&repo, &["status", "--json"]).as_array().unwrap().iter().find(|s| s["branch"] == "feat/park").is_some_and(|s| Path::new(s["path"].as_str().unwrap()).join("wip.txt").exists())
+    });
+    let screen = ui.wait_for("│feat/park · claude");
     assert!(screen.contains(&format!("FAKE-CLAUDE id={id} mode=new")), "the live conversation moved, not a new one:\n{screen}");
-    assert!(env.json(&repo, &["parked", "--json"]).as_array().unwrap().is_empty());
+    assert_eq!(env.json(&repo, &["panes", "--json"]).as_array().unwrap().len(), 1, "just the one Claude");
+    env.until("nothing parked", || env.json(&repo, &["parked", "--json"]).as_array().unwrap().is_empty());
 }
 
 #[test]
@@ -288,11 +292,11 @@ fn parked_work_resumes_a_closed_claude_from_its_transcript() {
     ui.line("sh echo wip > wip.txt");
     ui.wait_for("ran true");
     ui.line("release");
-    ui.wait_for("1 file");
+    ui.wait_for("◌ feat/gone");
     ui.exit_claude();
 
-    ui.click_on("feat/gone", true);
-    ui.wait_for("resume in a slot");
+    ui.click_on("◌ feat/gone", false);
+    ui.wait_for("resume workstream");
     ui.send(b"\r");
     ui.wait_for(&format!("FAKE-CLAUDE id={id} mode=resume"));
 }
@@ -389,7 +393,7 @@ fn a_merged_pr_offers_release_and_isnt_parked() {
     ui.click_on("#7⇡", false);
     env.until("the PR to open", || std::fs::read_to_string(&opened).is_ok_and(|t| t.trim() == "https://github.com/acme/app/pull/7"));
     // The slot's menu offers to release it, and so does `⏏ free` on its row.
-    ui.click_on("feat/pr", true);
+    ui.click_on("▣ feat/pr", true);
     ui.wait_for("release (PR merged)");
     ui.send(b"\x1b");
     ui.click_on("⏏ free", false);
@@ -434,18 +438,6 @@ fn new_space_and_new_session_buttons() {
     ui.send(b"oth\r");
     ui.wait_for("added other");
     ui.wait_for("other › base");
-
-    // The scratch heading's +: a shell in the scratch dir, as its own session.
-    let plus = || {
-        let y = ui.find("SCRATCH").map(|(_, y)| y).expect("the scratch heading");
-        ui.send(format!("\x1b[<0;30;{}M\x1b[<0;30;{}m", y + 1, y + 1).as_bytes());
-    };
-    plus();
-    ui.wait_for("scratch ·");
-    ui.line("pwd");
-    ui.wait_for(&env.root.join("ws").display().to_string());
-    plus();
-    ui.wait_for("scratch-2");
 }
 
 #[test]
@@ -712,22 +704,22 @@ fn a_slots_conversations_are_named_after_it_unless_you_named_them() {
 }
 
 #[test]
-fn a_new_claude_from_a_slot_starts_in_the_checkout() {
+fn a_claude_from_a_slot_is_its_workstreams_one() {
     let env = Env::new();
     let repo = env.repo("app");
     assert!(env.velmux(&repo, &["init"]).status.success());
     assert!(env.velmux(&repo, &["claim", "feat/x", "--no-fetch", "--no-install"]).status.success());
     let ui = env.attach(&repo);
+    // A slot claimed on its own is a workstream of its own.
     ui.click_on("feat/x", false);
-    ui.wait_for("app › slot-1");
-    // From the slot's empty screen, and with the prefix key alike.
+    ui.wait_for("│feat/x");
     ui.send(b"a");
     ui.wait_for("FAKE-CLAUDE id=");
-    ui.wait_for("app › base");
-    ui.click_on("feat/x", false);
-    ui.wait_for("app › slot-1");
+    ui.wait_for("│feat/x · claude");
+    // There's one: asking again shows it.
     ui.prefix("a");
-    ui.wait_for("app › base");
+    ui.wait_for("a workstream has one Claude");
+    assert_eq!(env.json(&repo, &["panes", "--json"]).as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -739,15 +731,16 @@ fn next_and_previous_place_follow_the_sidebar() {
         assert!(env.velmux(&repo, &["claim", b, "--no-fetch", "--no-install"]).status.success());
     }
     let ui = env.attach(&repo);
-    ui.wait_for("feat/b");
-    // ⌘⌃] (as Ghostty sends it) steps through every place listed, panes or not.
+    ui.wait_for("◇ feat/b");
+    // ⌘⌃] (as Ghostty sends it) steps through every place listed, panes or
+    // not: each workstream (not its slots again), then each checkout.
     let next = || ui.send(b"\x1b[93;13u");
-    for want in ["app › slot-1", "app › slot-2", "app › base"] {
+    for want in ["│feat/a", "│feat/b", "app › base"] {
         next();
         ui.wait_for(want);
     }
     ui.send(b"\x1b[91;13u");
-    ui.wait_for("app › slot-2");
+    ui.wait_for("│feat/b");
 }
 
 #[test]
@@ -760,15 +753,11 @@ fn a_workstream_groups_slots_from_several_repos() {
     }
     assert!(env.velmux(&app, &["claim", "feat/a", "--no-fetch", "--no-install"]).status.success());
     let ui = env.attach(&app);
-    // Start one from a slot's menu: the slot moves under it.
-    ui.click_on("feat/a", true);
-    ui.click_on("add to workstream…", false);
-    ui.click_on("new workstream…", false);
-    ui.wait_for("name for the workstream");
-    ui.line("checkout");
-    ui.wait_for("WORKSTREAMS");
-    ui.wait_for("◇ checkout");
+    // A slot claimed on its own has a workstream of its own; move it into a new one.
+    ui.wait_for("◇ feat/a");
+    move_slot(&ui, "feat/a", Some("checkout"));
     ui.wait_for("@1 app");
+    ui.wait_gone_text("◇ feat/a");
     // Its folder has a random name (not the workstream's) beside the pools.
     let dir = env.ws_dir(&app, "checkout");
     assert_eq!(dir.parent(), Some(env.root.join("pools/.persistent").as_path()));
@@ -782,8 +771,7 @@ fn a_workstream_groups_slots_from_several_repos() {
     ui.line(&format!("sh velmux claim feat/b --repo {} --no-fetch", api.display().to_string().replace('\\', "/")));
     ui.wait_for("into the workstream checkout");
     ui.wait_for("@1 api");
-    let api_slot = env.slot(&api, "slot-1");
-    assert_eq!(api_slot["status"], "inuse");
+    assert_eq!(env.slot(&api, "slot-1")["status"], "inuse");
     env.until("the folder to link the api's slot too", || velmux_pool::sys::read_link(&dir.join("api")).is_ok());
     // `velmux workstream`: from anywhere by name (JSON for scripts)…
     env.until("velmux workstream to list both slots", || {
@@ -798,14 +786,15 @@ fn a_workstream_groups_slots_from_several_repos() {
     // Another Claude here is the same one: a workstream has one.
     ui.prefix("a");
     ui.wait_for("a workstream has one Claude");
-    assert_eq!(env.json(&app, &["panes", "--json"]).as_array().unwrap().len(), 1);
-    // A shell open in one of its slots…
-    ui.click_on("feat/a", false);
-    ui.wait_for("app › slot-1");
-    ui.send(b"c");
+    // A shell working in one of its slots: a split in its one tab.
+    ui.click_on("▣ feat/a", true);
+    ui.click_on("shell here", false);
     ui.wait_for(PROMPT);
     ui.line("echo still-here");
     ui.wait_for("still-here");
+    let panes = env.json(&app, &["panes", "--json"]);
+    assert_eq!(panes.as_array().unwrap().len(), 2);
+    assert!(panes.as_array().unwrap().iter().all(|p| p["workstream"] == "checkout"), "{panes}");
     // Releasing it hands every slot back and removes it…
     ui.click_on("◇ checkout", true);
     ui.click_on("release workstream…", false);
@@ -813,8 +802,7 @@ fn a_workstream_groups_slots_from_several_repos() {
     ui.send(b"y");
     env.until("both slots to be free", || env.slot(&app, "slot-1")["status"] == "free" && env.slot(&api, "slot-1")["status"] == "free");
     ui.wait_gone_text("◇ checkout");
-    // …the slot's shell and the workstream's Claude are still running, in
-    // app's checkout…
+    // …its panes (the shell, and its Claude) are still running, in app's checkout…
     ui.click_on("◆ base", false);
     ui.wait_for("still-here");
     ui.wait_for("into the workstream checkout");
@@ -823,14 +811,16 @@ fn a_workstream_groups_slots_from_several_repos() {
 }
 
 #[test]
-fn slots_drag_into_a_workstream_and_leave_it() {
+fn slots_drag_into_a_workstream_and_out_to_their_own() {
     let env = Env::new();
     let app = env.repo("app");
     assert!(env.velmux(&app, &["init"]).status.success());
-    assert!(env.velmux(&app, &["claim", "feat/drag", "--no-fetch", "--no-install"]).status.success());
+    for b in ["feat/drag", "feat/two"] {
+        assert!(env.velmux(&app, &["claim", b, "--no-fetch", "--no-install"]).status.success());
+    }
     let ui = env.attach(&app);
-    ui.wait_for("feat/drag");
-    // `+` on the heading starts an empty one.
+    ui.wait_for("◇ feat/two");
+    // `+` on the heading starts an empty one, with its Claude.
     let (_, y) = ui.find("WORKSTREAMS").unwrap();
     let plus = ui.screen().lines().nth(y as usize).unwrap().chars().take(32).collect::<String>().rfind('+').unwrap();
     ui.send(format!("\x1b[<0;{};{}M\x1b[<0;{};{}m", plus + 1, y + 1, plus + 1, y + 1).as_bytes());
@@ -838,28 +828,28 @@ fn slots_drag_into_a_workstream_and_leave_it() {
     ui.line("dragged");
     ui.wait_for("◇ dragged");
     let id = ui.claude_id();
-    // Drag the slot onto it (SGR: press, move, release).
-    let (sx, sy) = ui.find("feat/drag").unwrap();
-    let (_, wy) = ui.find("◇ dragged").unwrap();
-    ui.send(format!("\x1b[<0;{};{}M", sx + 2, sy + 1).as_bytes());
-    ui.send(format!("\x1b[<32;{};{}M", sx + 2, sy).as_bytes());
-    ui.send(format!("\x1b[<32;{};{}M", sx + 2, wy + 1).as_bytes());
-    ui.send(format!("\x1b[<0;{};{}m", sx + 2, wy + 1).as_bytes());
-    ui.wait_for("@1 app");
+    // Drag both slots onto it (SGR: press, move, release); their own workstreams go.
+    for b in ["feat/drag", "feat/two"] {
+        let (sx, sy) = ui.find(&format!("▣ {b}")).unwrap();
+        let (_, wy) = ui.find("◇ dragged").unwrap();
+        ui.send(format!("\x1b[<0;{};{}M", sx + 2, sy + 1).as_bytes());
+        ui.send(format!("\x1b[<32;{};{}M", sx + 2, sy).as_bytes());
+        ui.send(format!("\x1b[<32;{};{}M", sx + 2, wy + 1).as_bytes());
+        ui.send(format!("\x1b[<0;{};{}m", sx + 2, wy + 1).as_bytes());
+        ui.wait_gone_text(&format!("◇ {b}"));
+    }
+    ui.wait_for("@2 app");
     // It's all still there after the server stops and starts again.
     env.stop(&app);
     drop(ui);
     let ui = env.attach(&app);
     ui.wait_for("◇ dragged");
-    ui.wait_for("@1 app");
-    // Its menu takes it out again: back under its repo.
-    ui.click_on("feat/drag", true);
-    ui.click_on("leave workstream", false);
-    env.until("the slot to be back with its repo", || {
-        let (repos, slot) = (ui.find("REPOS"), ui.find("▣ feat/drag"));
-        !ui.screen().contains("@1 app") && matches!((repos, slot), (Some((_, r)), Some((_, s))) if r < s)
-    });
-    // Its Claude (restored with it) is named after it.
+    ui.wait_for("@2 app");
+    // Its menu takes one out again, into a workstream of its own.
+    ui.click_on("▣ feat/drag", true);
+    click_anywhere(&ui, "move to its own workstream");
+    ui.wait_for("◇ feat/drag");
+    // Its Claude is named after it.
     ui.click_on("◇ dragged", false);
     ui.wait_for(&format!("FAKE-CLAUDE id={id}"));
     ui.line("say hi");
@@ -885,24 +875,29 @@ fn a_slots_claude_is_parked_while_it_is_in_a_workstream() {
     ui.prefix("a");
     let id = ui.claude_id();
     ui.line("claim feat/own");
-    ui.wait_for("app › slot-1 · feat/own");
-    let in_slot = || {
-        env.json(&app, &["panes", "--json"]).as_array().unwrap().iter().any(|p| p["slot"] == "slot-1" && p["session"].as_str().is_some_and(|s| s.contains(&id)))
-    };
-    assert!(in_slot());
-    // It joins a workstream, which has one Claude (its own): the slot's is parked…
-    ui.click_on("feat/own", true);
-    ui.click_on("add to workstream…", false);
-    ui.click_on("new workstream…", false);
+    ui.wait_for("│feat/own · claude");
+    let with_it = || env.json(&app, &["panes", "--json"]).as_array().unwrap().iter().find(|p| p["session"].as_str().is_some_and(|s| s.contains(&id))).map(|p| p["workstream"].clone());
+    // Another workstream, with a second slot (its Claude claims it).
+    let (_, y) = ui.find("WORKSTREAMS").unwrap();
+    let plus = ui.screen().lines().nth(y as usize).unwrap().chars().take(32).collect::<String>().rfind('+').unwrap();
+    ui.send(format!("\x1b[<0;{};{}M\x1b[<0;{};{}m", plus + 1, y + 1, plus + 1, y + 1).as_bytes());
     ui.wait_for("name for the workstream");
     ui.line("solo");
+    ui.wait_for("◇ solo");
+    ui.wait_for("│solo · claude");
+    // (It has no slots yet: it names the repo. Forward slashes for `sh`.)
+    ui.line(&format!("sh velmux claim feat/two --repo {} --no-fetch", app.display().to_string().replace('\\', "/")));
     ui.wait_for("@1 app");
-    env.until("the slot's Claude to close", || !in_slot());
-    env.until("the workstream's Claude", || env.json(&app, &["panes", "--json"]).as_array().unwrap().iter().any(|p| p["workstream"] == "solo"));
-    // …and comes back when it leaves.
-    ui.click_on("feat/own", true);
-    ui.click_on("leave workstream", false);
-    env.until("the slot's Claude to resume", in_slot);
+    // feat/own joins it: it has one Claude (its own), so feat/own's is parked…
+    move_slot(&ui, "feat/own", None);
+    ui.wait_gone_text("◇ feat/own");
+    env.until("feat/own's Claude to close", || with_it().is_none());
+    ui.wait_for("@2 app");
+    // …and comes back when it leaves, into a workstream of its own again.
+    ui.click_on("▣ feat/own", true);
+    click_anywhere(&ui, "move to its own workstream");
+    ui.wait_for("◇ feat/own");
+    env.until("feat/own's Claude to resume there", || with_it() == Some(serde_json::json!("feat/own")));
 }
 
 #[test]
@@ -916,10 +911,11 @@ fn a_claude_claims_in_another_repo_and_comes_back_home() {
     let ui = env.attach(&app);
     ui.prefix("a");
     let id = ui.claude_id();
-    // From app's checkout, a slot in api: the conversation moves over there.
+    // From app's checkout, a slot in api: a workstream, with the conversation as its Claude.
     ui.line(&format!("claim feat/x --repo {}", api.display()));
     ui.wait_for("claimed ");
-    ui.wait_for("api › slot-1 · feat/x");
+    ui.wait_for("│feat/x · claude");
+    ui.wait_for("@1 api");
     let slot = env.slot(&api, "slot-1");
     assert_eq!((slot["status"].as_str(), slot["branch"].as_str()), (Some("inuse"), Some("feat/x")));
     assert_eq!(env.slot(&app, "slot-1")["status"], "free", "nothing claimed in app");
@@ -945,66 +941,68 @@ fn a_claude_rehomed_by_its_claim_stays_in_the_new_repo() {
     let id = ui.claude_id();
     // Started in app, moving to api for good: a release leaves it in api's checkout.
     ui.line(&format!("claim feat/x --repo {} --rehome", api.display()));
-    ui.wait_for("api › slot-1 · feat/x");
+    ui.wait_for("│feat/x · claude");
     ui.line("release");
     env.until("api's slot to be free", || env.slot(&api, "slot-1")["status"] == "free");
     ui.wait_for("api › base");
     assert!(ui.screen().contains(&format!("FAKE-CLAUDE id={id}")), "still the same conversation");
     // At api's checkout it is home: the next borrowed slot comes back here, not to app.
     ui.line(&format!("claim feat/y --repo {}", app.display()));
-    ui.wait_for("app › slot-1 · feat/y");
+    ui.wait_for("│feat/y · claude");
     ui.line("release");
     env.until("app's slot to be free", || env.slot(&app, "slot-1")["status"] == "free");
     ui.wait_for("api › base");
 }
 
 #[test]
-fn a_workstream_slot_released_from_its_own_pane_leaves_it() {
+fn releasing_from_a_pane_in_one_of_several_slots_releases_that_one() {
     let env = Env::new();
     let app = env.repo("app");
     assert!(env.velmux(&app, &["init"]).status.success());
-    assert!(env.velmux(&app, &["claim", "feat/w", "--no-fetch", "--no-install"]).status.success());
     let ui = env.attach(&app);
-    ui.click_on("feat/w", true);
-    ui.click_on("add to workstream…", false);
-    ui.click_on("new workstream…", false);
-    ui.wait_for("name for the workstream");
-    ui.line("ws");
-    ui.wait_for("@1 app");
-    let link = env.ws_dir(&app, "ws").join("app");
-    env.until("the link", || velmux_pool::sys::read_link(&link).is_ok());
-    // A shell in the slot (under the workstream) releases it.
-    ui.click_on("feat/w", false);
-    ui.wait_for("app › slot-1");
-    ui.send(b"c");
-    ui.wait_for(PROMPT);
+    ui.prefix("a");
+    ui.claude_id();
+    ui.line("claim feat/w");
+    ui.wait_for("│feat/w · claude");
+    ui.line("sh velmux claim feat/w2 --no-fetch");
+    ui.wait_for("@2 app");
+    let dir = env.ws_dir(&app, "feat/w");
+    env.until("both links", || velmux_pool::sys::read_link(&dir.join("app-1")).is_ok() && velmux_pool::sys::read_link(&dir.join("app-2")).is_ok());
+    // A shell in slot-1 releases it: just that slot leaves; the workstream stays.
+    ui.click_on("@1 app", true);
+    ui.click_on("shell here", false);
+    // (Its shell, working in slot-1, before typing into it.)
+    env.until("a shell in slot-1", || {
+        env.json(&app, &["panes", "--json"]).as_array().unwrap().iter().any(|p| p["running"] == "shell" && p["focused"] == true && p["cwd"].as_str().is_some_and(|c| c.ends_with("slot-1")))
+    });
     ui.line("velmux release");
-    env.until("the slot to be free", || env.slot(&app, "slot-1")["status"] == "free");
-    // The pane is back in app's checkout; the slot has left the workstream (which stays).
-    ui.wait_for("app › base");
+    env.until("slot-1 to be free", || env.slot(&app, "slot-1")["status"] == "free");
+    assert_eq!(env.slot(&app, "slot-2")["status"], "inuse");
     ui.wait_gone_text("@1 app");
-    ui.wait_for("◇ ws");
-    env.until("its link to go", || std::fs::symlink_metadata(&link).is_err());
+    ui.wait_for("◇ feat/w");
+    env.until("its link to go", || velmux_pool::sys::read_link(&dir.join("app")).is_ok());
 }
 
 #[test]
-fn releasing_a_slot_from_its_menu_moves_its_panes_back() {
+fn releasing_a_workstreams_only_slot_releases_it_and_its_panes_go_home() {
     let env = Env::new();
     let app = env.repo("app");
     assert!(env.velmux(&app, &["init"]).status.success());
     assert!(env.velmux(&app, &["claim", "feat/menu", "--no-fetch", "--no-install"]).status.success());
     let ui = env.attach(&app);
     ui.click_on("feat/menu", false);
-    ui.wait_for("app › slot-1");
+    ui.wait_for("│feat/menu");
     ui.send(b"c");
     ui.wait_for(PROMPT);
     ui.line("echo still-here");
     ui.wait_for("still-here");
-    ui.click_on("feat/menu", true);
+    // Its only slot: releasing it releases the workstream.
+    ui.click_on("▣ feat/menu", true);
     ui.click_on("release slot", false);
-    ui.wait_for("its panes move back to the");
+    ui.wait_for("release feat/menu and its 1 slot");
     ui.send(b"y");
     env.until("the slot to be free", || env.slot(&app, "slot-1")["status"] == "free");
+    ui.wait_gone_text("◇ feat/menu");
     // The shell is still running, now in the checkout.
     ui.wait_for("app › base · shell");
     ui.wait_for("still-here");
@@ -1192,15 +1190,9 @@ fn a_workstream_sums_up_its_prs_and_opens_them() {
     ui.wait_for("#11✗");
     ui.wait_for("#22✓");
     // Both slots into one workstream.
-    ui.click_on("feat/a", true);
-    ui.click_on("add to workstream…", false);
-    ui.click_on("new workstream…", false);
-    ui.wait_for("name for the workstream");
-    ui.line("pair");
-    ui.click_on("feat/b", true);
-    ui.click_on("add to workstream…", false);
-    ui.wait_for("new workstream…");
-    ui.send(b"\r"); // its first item: the workstream "pair"
+    move_slot(&ui, "feat/a", Some("pair"));
+    move_slot(&ui, "feat/b", None);
+    ui.wait_for("@1 api");
     // Its row sums them up: two PRs, one failing.
     ui.wait_for("2 PR ✗1");
     // And opens them all.
@@ -1229,7 +1221,7 @@ fn a_conversation_to_the_right_starts_beside_the_pane() {
     assert!(env.velmux(&repo, &["claim", "feat/side", "--no-fetch", "--no-install"]).status.success());
     let ui = env.attach(&repo);
     ui.click_on("feat/side", false);
-    ui.wait_for("app › slot-1");
+    ui.wait_for("│feat/side");
     ui.send(b"c");
     ui.wait_for(PROMPT);
     ui.send(b"\x1b[<2;70;12M\x1b[<2;70;12m");
@@ -1240,10 +1232,11 @@ fn a_conversation_to_the_right_starts_beside_the_pane() {
         ui.send(b"j");
     }
     ui.send(b"\r");
-    // A Claude beside the shell, in the slot (you chose the spot), not the checkout.
+    // The workstream's Claude, beside the shell, in the workstream (not the checkout).
     ui.wait_for("FAKE-CLAUDE id=");
-    ui.wait_for("app › slot-1");
-    assert!(!ui.screen().contains("app › base"), "{}", ui.screen());
+    let panes = env.json(&repo, &["panes", "--json"]);
+    assert_eq!(panes.as_array().unwrap().len(), 2);
+    assert!(panes.as_array().unwrap().iter().all(|p| p["workstream"] == "feat/side"), "{panes}");
 }
 
 #[test]
@@ -1261,22 +1254,9 @@ fn a_released_workstream_comes_back_whole() {
     }
     drop(env.attach(&api));
     let ui = env.attach(&app);
-    ui.wait_for("feat/b");
-    for branch in ["feat/a", "feat/b"] {
-        ui.click_on(branch, true);
-        ui.click_on("add to workstream…", false);
-        if branch == "feat/a" {
-            ui.click_on("new workstream…", false);
-            ui.wait_for("name for the workstream");
-            ui.line("pair");
-            // The workstream's rows go in above feat/b: wait for them, or the
-            // next click aims at where feat/b was and lands on `pair`.
-            ui.wait_for("◇ pair");
-        } else {
-            ui.wait_for("new workstream…");
-            ui.send(b"\r");
-        }
-    }
+    ui.wait_for("◇ feat/b");
+    move_slot(&ui, "feat/a", Some("pair"));
+    move_slot(&ui, "feat/b", None);
     ui.wait_for("@1 api");
     let dir = env.ws_dir(&app, "pair");
     ui.click_on("◇ pair", false);
@@ -1290,7 +1270,7 @@ fn a_released_workstream_comes_back_whole() {
     env.until("both slots free", || env.slot(&app, "slot-1")["status"] == "free" && env.slot(&api, "slot-1")["status"] == "free");
     ui.wait_for("◌ pair");
     ui.wait_for("2 branches");
-    assert!(ui.find("◌ feat/a").is_none(), "its branches are listed with it, not their repos:\n{}", ui.screen());
+    assert!(ui.find("◌ feat/a").is_none(), "its branches are listed with it, not on their own:\n{}", ui.screen());
     // Still there after the server stops and starts again.
     env.stop(&app);
     drop(ui);
@@ -1305,9 +1285,6 @@ fn a_released_workstream_comes_back_whole() {
     let slot_on = |repo: &Path, branch: &str| {
         env.json(repo, &["status", "--json"]).as_array().unwrap().iter().find(|s| s["branch"] == branch && s["status"] == "inuse").cloned()
     };
-    env.until("both branches back in slots", || slot_on(&app, "feat/a").is_some() && slot_on(&api, "feat/b").is_some());
-    ui.wait_for(" app");
-    ui.wait_for(" api");
     // (A slot shows as claimed a moment before its parked work is back in it.)
     for (repo, branch) in [(&app, "feat/a"), (&api, "feat/b")] {
         env.until("its uncommitted work to come back", || slot_on(repo, branch).is_some_and(|s| Path::new(s["path"].as_str().unwrap()).join("wip.txt").exists()));
@@ -1328,7 +1305,7 @@ fn prefix_space_opens_the_menu_for_whats_focused() {
     assert!(env.velmux(&repo, &["claim", "feat/keys", "--no-fetch", "--no-install"]).status.success());
     let ui = env.attach(&repo);
     ui.click_on("feat/keys", false);
-    ui.wait_for("app › slot-1");
+    ui.wait_for("│feat/keys");
     // An empty place: its own menu. (Waiting for items the keys popup, up
     // between the prefix and the key, doesn't list.)
     ui.prefix(" ");
@@ -1356,17 +1333,12 @@ fn a_workstream_syncs_all_its_slots() {
     assert!(env.velmux(&app, &["init"]).status.success());
     assert!(env.velmux(&app, &["claim", "feat/s", "--no-fetch", "--no-install"]).status.success());
     let ui = env.attach(&app);
-    ui.click_on("feat/s", true);
-    ui.click_on("add to workstream…", false);
-    ui.click_on("new workstream…", false);
-    ui.wait_for("name for the workstream");
-    ui.line("syncs");
-    ui.wait_for("@1 app");
+    ui.wait_for("◇ feat/s");
     // main moves on: the slot falls behind…
     env.run_in(&app, "echo more > more.txt && git add -A && git commit -qm more");
     ui.wait_for("↓1");
     // …and the workstream's menu brings every slot up to date.
-    ui.click_on("◇ syncs", true);
+    ui.click_on("◇ feat/s", true);
     ui.click_on("sync all slots", false);
     env.until("the slot to be up to date", || env.slot(&app, "slot-1")["behind"] == 0);
     ui.wait_gone_text("↓1");
@@ -1389,21 +1361,9 @@ fn a_workstream_pushes_its_branches_for_prs() {
     }
     drop(env.attach(&api));
     let ui = env.attach(&app);
-    ui.wait_for("feat/q");
-    for branch in ["feat/p", "feat/q"] {
-        ui.click_on(branch, true);
-        ui.click_on("add to workstream…", false);
-        if branch == "feat/p" {
-            ui.click_on("new workstream…", false);
-            ui.wait_for("name for the workstream");
-            ui.line("both");
-            // (The sidebar moves as it joins: aim the next click after that.)
-            ui.wait_for("@1 app");
-        } else {
-            ui.wait_for("new workstream…");
-            ui.send(b"\r");
-        }
-    }
+    ui.wait_for("◇ feat/q");
+    move_slot(&ui, "feat/p", Some("both"));
+    move_slot(&ui, "feat/q", None);
     ui.wait_for("@1 api");
     // One action pushes every slot without a PR and opens one for each.
     ui.click_on("◇ both", true);
@@ -1574,13 +1534,13 @@ fn the_location_picker_goes_to_a_slot() {
     ui.prefix("w");
     ui.send(b"pick");
     ui.send(b"\r");
-    ui.wait_for("app › slot-1");
+    ui.wait_for("│feat/pick");
     // Escape leaves it without going anywhere.
     ui.prefix("w");
     ui.send(b"zzz");
     ui.send(b"\x1b");
     std::thread::sleep(Duration::from_millis(300));
-    assert!(ui.screen().contains("app › slot-1"), "{}", ui.screen());
+    assert!(ui.screen().contains("│feat/pick"), "{}", ui.screen());
 }
 
 #[test]
@@ -1709,7 +1669,7 @@ fn number_keys_jump_between_a_repos_places() {
     ui.wait_for("feat/one");
     // 1: the first slot; 0: back to the checkout.
     ui.prefix("1");
-    ui.wait_for("app › slot-1");
+    ui.wait_for("│feat/one");
     ui.wait_for("no panes");
     ui.prefix("c");
     ui.wait_for(PROMPT);
@@ -1722,7 +1682,7 @@ fn number_keys_jump_between_a_repos_places() {
     ui.wait_for("no slot-9");
     // alt+N: the Nth place with panes open, across repos.
     ui.prefix("\x1b1");
-    ui.wait_for("app › slot-1 · feat/one");
+    ui.wait_for("│feat/one · shell");
     ui.prefix("\x1b9");
     ui.wait_for("no location 9");
 }
@@ -1837,11 +1797,13 @@ fn a_scratch_session_opens_from_the_keys() {
     let env = Env::new();
     let repo = env.repo("app");
     let ui = env.attach(&repo);
+    // A scratch session: a workstream with no slots yet, and its Claude.
     ui.prefix("S");
-    ui.wait_for("scratch");
-    ui.wait_for(PROMPT);
+    ui.wait_for("◇ scratch");
+    ui.claude_id();
+    ui.wait_for("│scratch · claude");
     ui.prefix("S");
-    ui.wait_for("scratch-2");
+    ui.wait_for("◇ scratch-2");
 }
 
 #[test]
@@ -1865,7 +1827,7 @@ fn a_slots_pr_opens_its_checks_copies_its_link_and_sends_failures_to_claude() {
     let opened = env.root.join("opened.txt");
     let opened_has = |s: &str| std::fs::read_to_string(&opened).unwrap_or_default().contains(s);
     let menu = |item: &str| {
-        ui.click_on("feat/a", true);
+        ui.click_on("▣ feat/a", true);
         ui.click_on(item, false);
     };
     menu("open checks");
@@ -1893,8 +1855,8 @@ fn a_branch_without_a_pr_is_pushed_for_one() {
     let slot = env.slot(&app, "slot-1");
     env.run_in(Path::new(slot["path"].as_str().unwrap()), "echo n > n && git add n && git commit -qm n");
     let ui = env.attach(&app);
-    ui.click_on("feat/n", false);
-    ui.wait_for("app › slot-1");
+    ui.click_on("◇ feat/n", false);
+    ui.wait_for("│feat/n");
     ui.prefix("P");
     ui.wait_for("pushed feat/n");
     let out = Command::new("git").args(["ls-remote", "--heads"]).arg(&bare).arg("feat/n").output().unwrap();
@@ -1912,8 +1874,9 @@ fn velmux_move_puts_a_pane_where_you_say() {
     ui.prefix("c");
     ui.wait_for(PROMPT);
     let place = || env.json(&app, &["panes", "--json"])[0]["place"].as_str().unwrap_or_default().to_string();
-    // A branch a slot has, the repo, repo/slot, a path in a slot, the repo's path.
-    for (to, want) in [("feat/m", "slot-1"), ("app", "base"), ("app/slot-1", "slot-1"), ("app", "base"), (slot_path.as_str(), "slot-1"), (app.to_str().unwrap(), "base")] {
+    // A branch a slot has, the repo, repo/slot, a path in a slot, the repo's path
+    // (a slot shows as its workstream, feat/m).
+    for (to, want) in [("feat/m", "feat/m"), ("app", "base"), ("app/slot-1", "feat/m"), ("app", "base"), (slot_path.as_str(), "feat/m"), (app.to_str().unwrap(), "base")] {
         ui.line(&format!("velmux move '{to}'"));
         env.until(&format!("the pane to move to {want} (velmux move {to})"), || place().contains(want));
     }
@@ -1921,7 +1884,7 @@ fn velmux_move_puts_a_pane_where_you_say() {
     ui.wait_for("no place \"nowhere\"");
     // Claiming a branch a slot already has: the pane goes there.
     ui.line("velmux claim feat/m --no-fetch");
-    env.until("the pane in feat/m's slot", || place().contains("slot-1"));
+    env.until("the pane in feat/m's workstream", || place().contains("feat/m"));
     assert_eq!(env.slot(&app, "slot-2")["status"], "free", "no second slot for it");
 }
 
@@ -1939,8 +1902,8 @@ fn a_slot_syncs_from_its_keys_and_all_slots_from_the_repos_menu() {
     env.run_in(&app, "echo more > more.txt && git add -A && git commit -qm more");
     env.until("both slots behind", || env.slot(&app, "slot-1")["behind"] == 1 && env.slot(&app, "slot-2")["behind"] == 1);
     // u in a slot syncs that one…
-    ui.click_on("feat/x", false);
-    ui.wait_for("app › slot-1");
+    ui.click_on("◇ feat/x", false);
+    ui.wait_for("│feat/x");
     ui.prefix("u");
     env.until("slot-1 synced", || env.slot(&app, "slot-1")["behind"] == 0);
     assert_eq!(env.slot(&app, "slot-2")["behind"], 1, "only that one");
@@ -1948,7 +1911,9 @@ fn a_slot_syncs_from_its_keys_and_all_slots_from_the_repos_menu() {
     env.run_in(&app, "echo again > again.txt && git add -A && git commit -qm again");
     env.until("both behind again", || env.slot(&app, "slot-1")["behind"] == 1 && env.slot(&app, "slot-2")["behind"] == 2);
     ui.wait_for("↓2");
-    ui.click_on(" app", true);
+    // The repo's row: just under REPOS.
+    let (_, y) = ui.find("REPOS").unwrap();
+    click_at(&ui, 2, 3, y + 2);
     ui.click_on("sync all slots", false);
     let synced = || env.slot(&app, "slot-1")["behind"] == 0 && env.slot(&app, "slot-2")["behind"] == 0;
     let start = std::time::Instant::now();
@@ -2152,24 +2117,86 @@ fn the_sidebar_reorders_repos_by_drag_and_lists_agents() {
 }
 
 #[test]
-fn a_slot_dragged_onto_its_repo_leaves_its_workstream() {
+fn a_slot_dragged_onto_the_repos_gets_a_workstream_of_its_own() {
     let env = Env::new();
     let app = env.repo("app");
     assert!(env.velmux(&app, &["init"]).status.success());
-    assert!(env.velmux(&app, &["claim", "feat/back", "--no-fetch", "--no-install"]).status.success());
+    for b in ["feat/back", "feat/stay"] {
+        assert!(env.velmux(&app, &["claim", b, "--no-fetch", "--no-install"]).status.success());
+    }
     let ui = env.attach(&app);
-    ui.click_on("feat/back", true);
-    ui.click_on("add to workstream…", false);
-    ui.click_on("new workstream…", false);
-    ui.wait_for("name for the workstream");
-    ui.line("ws");
-    ui.wait_for("@1 app");
-    let (sx, sy) = ui.find("feat/back").unwrap();
+    ui.wait_for("◇ feat/stay");
+    move_slot(&ui, "feat/back", Some("ws"));
+    move_slot(&ui, "feat/stay", None);
+    ui.wait_for("@2 app");
+    let (sx, sy) = ui.find("▣ feat/back").unwrap();
     let (_, ry) = ui.find("REPOS").unwrap();
     ui.send(format!("\x1b[<0;{};{}M", sx + 2, sy + 1).as_bytes());
     ui.send(format!("\x1b[<32;{};{}M", sx + 2, sy + 2).as_bytes());
     ui.send(format!("\x1b[<32;{};{}M", sx + 2, ry + 1).as_bytes());
     ui.send(format!("\x1b[<0;{};{}m", sx + 2, ry + 1).as_bytes());
-    ui.wait_gone_text("@1 app");
+    ui.wait_for("◇ feat/back");
     ui.wait_for("◇ ws");
+    let members = |ws: &str| env.json(&app, &["workstream", ws, "--json"])["slots"].as_array().map_or(0, |s| s.len());
+    env.until("one slot in each", || members("ws") == 1 && members("feat/back") == 1);
+}
+
+/// Move a slot into a workstream from its menu: a new one called `name`, or
+/// (`None`) the first other one listed.
+fn move_slot(ui: &Ui, branch: &str, name: Option<&str>) {
+    ui.click_on(&format!("▣ {branch}"), true);
+    ui.click_on("move to workstream…", false);
+    match name {
+        Some(name) => {
+            ui.click_on("new workstream…", false);
+            ui.wait_for("name for the workstream");
+            ui.line(name);
+            ui.wait_for(&format!("◇ {name}"));
+        }
+        None => {
+            ui.wait_for("new workstream…");
+            ui.send(b"\r");
+        }
+    }
+}
+
+#[test]
+fn a_workstream_has_one_tab() {
+    let env = Env::new();
+    let repo = env.repo("app");
+    let ui = env.attach(&repo);
+    ui.prefix("S");
+    ui.claude_id();
+    // A new tab there says so.
+    ui.prefix("t");
+    ui.wait_for("a workstream has one tab");
+    assert_eq!(env.json(&repo, &["panes", "--json"]).as_array().unwrap().len(), 1);
+    // The checkout keeps its tabs.
+    ui.click_on("◆ base", false);
+    ui.prefix("c");
+    ui.wait_for(PROMPT);
+    ui.prefix("t");
+    ui.wait_for("2 shell");
+}
+
+#[test]
+fn a_parked_workstreams_changes_can_be_discarded() {
+    let env = Env::new();
+    let repo = env.repo("app");
+    assert!(env.velmux(&repo, &["init"]).status.success());
+    assert!(env.velmux(&repo, &["claim", "feat/drop", "--no-fetch", "--no-install"]).status.success());
+    let slot = env.slot(&repo, "slot-1");
+    env.run_in(Path::new(slot["path"].as_str().unwrap()), "echo wip > wip.txt");
+    let ui = env.attach(&repo);
+    ui.click_on("◇ feat/drop", true);
+    ui.click_on("release workstream…", false);
+    ui.wait_for("y yes");
+    ui.send(b"y");
+    ui.wait_for("◌ feat/drop");
+    ui.click_on("◌ feat/drop", true);
+    click_anywhere(&ui, "discard its parked changes…");
+    ui.wait_for("its branches are kept");
+    ui.send(b"y");
+    ui.wait_gone_text("◌ feat/drop");
+    env.until("nothing parked", || env.json(&repo, &["parked", "--json"]).as_array().unwrap().is_empty());
 }

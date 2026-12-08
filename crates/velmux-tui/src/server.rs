@@ -292,6 +292,7 @@ pub enum Confirm {
     ReleaseWorkstream(Loc),
     DiscardOldParked(usize),
     CleanMerged(usize),
+    DiscardParkedWorkstream(usize),
     Quit,
 }
 
@@ -493,6 +494,9 @@ pub struct App {
     input_carry: Vec<u8>,
     drag: Option<Drag>,
     full_redraw: bool,
+    /// The place a menu item acts on while it runs (a workstream's slot,
+    /// whose screen is its workstream's).
+    acting_on: Option<Loc>,
     dirty: bool,
     quit: bool,
 }
@@ -732,6 +736,7 @@ impl App {
             input_carry: Vec::new(),
             drag: None,
             full_redraw: true,
+            acting_on: None,
             dirty: true,
             quit: false,
         }
@@ -774,6 +779,9 @@ impl App {
     }
 
     pub fn current_loc(&self) -> Option<Loc> {
+        if let Some(loc) = &self.acting_on {
+            return Some(loc.clone());
+        }
         self.focused()
             .map(|p| p.loc.clone())
             .or_else(|| self.current.clone())
@@ -797,23 +805,12 @@ impl App {
 
     /// A new scratch session: a shell in the scratch dir, as its own place
     /// below the divider (`scratch`, `scratch-2`, …).
+    /// A scratch session: a workstream with no slots yet, and its Claude.
     fn new_session(&mut self) {
-        let dir = self.scratch_dir.clone();
-        if !dir.is_dir() {
-            return self.say(format!("{} isn't a folder (set scratch_dir in the config)", dir.display()));
+        if let Some(ws) = self.new_workstream("scratch", None) {
+            self.go_to(ws.clone());
+            self.open_workstream_agent(ws, LaunchOpts::default());
         }
-        let project = self.unclassified();
-        self.projects[project].removed = false;
-        let folders = &mut self.projects[project].folders;
-        let mut id = "scratch".to_string();
-        let mut n = 2;
-        while folders.iter().any(|f| f.id == id) {
-            id = format!("scratch-{n}");
-            n += 1;
-        }
-        folders.push(Folder { id: id.clone(), path: dir, members: None });
-        self.spawn(Loc { project, slot: Some(id) }, Kind::Shell, None);
-        self.save();
     }
 
     /// Git repos directly in the scratch dir that aren't spaces yet, newest first.
@@ -1062,14 +1059,19 @@ impl App {
                         let loc = Loc { project, slot: Some(slot.id.clone()) };
                         let branch = slot.branch.clone().unwrap_or_default();
                         self.say(format!("resumed {branch} in {}", slot.id));
-                        self.resume_sessions(loc, &resume);
+                        if let Some(ws) = self.wrap_slot(&loc) {
+                            self.go_to(ws.clone());
+                            self.resume_sessions(ws, &resume);
+                        }
                     }
                     (Ok(slot), None) => {
-                        // Claimed by hand: a shell to work in (new Claudes start
-                        // in the checkout and claim their own slot).
+                        // Claimed by hand: a workstream of its own, with its Claude.
                         let loc = Loc { project, slot: Some(slot.id.clone()) };
                         self.say(format!("claimed {}", slot.id));
-                        self.spawn(loc, Kind::Shell, None);
+                        if let Some(ws) = self.wrap_slot(&loc) {
+                            self.go_to(ws.clone());
+                            self.open_workstream_agent(ws, LaunchOpts::default());
+                        }
                     }
                     (Ok(slot), Some((_, mut stream))) if self.claim_into.contains_key(&job) => {
                         // For a workstream: the slot joins it; the pane stays put.
@@ -1082,7 +1084,10 @@ impl App {
                         let _ = ServerMsg::Reply(format!("{}\n{name}", slot.path.display())).write(&mut stream);
                     }
                     (Ok(slot), Some((pane, mut stream))) => {
+                        // A pane's own claim (a Claude in a checkout): the slot
+                        // becomes a workstream, and the pane its Claude.
                         let loc = Loc { project, slot: Some(slot.id.clone()) };
+                        self.wrap_slot(&loc);
                         self.relocate(pane, loc);
                         if rehome {
                             if let Some(p) = self.panes.iter_mut().find(|p| p.id == pane) {
@@ -2045,6 +2050,7 @@ impl App {
 
     /// Show a place: its active tab, focused where you left it.
     fn go_to(&mut self, loc: Loc) {
+        let loc = self.workstream_of(&loc).unwrap_or(loc);
         self.focus = self.views.get(&loc).and_then(|v| v.layout.leaves().first().copied());
         self.current = Some(loc);
         self.full_redraw = true;
@@ -2506,8 +2512,9 @@ impl App {
             // `u8::MAX`: pick a workstream for the slot here (a menu of them).
             Action::AddToWorkstream(u8::MAX) => {
                 let Some(target) = self.current_loc() else { return };
+                let own = self.workstream_of(&target);
                 let mut items: Vec<(&'static str, Action)> = Vec::new();
-                for (i, ws) in self.workstreams().iter().enumerate().take(200) {
+                for (i, ws) in self.workstreams().iter().enumerate().take(200).filter(|(_, ws)| Some(*ws) != own.as_ref()) {
                     let name = self.intern(ws.slot.as_deref().unwrap_or_default());
                     items.push((name, Action::AddToWorkstream(i as u8)));
                 }
@@ -2515,7 +2522,7 @@ impl App {
                 let side = ui::sidebar_width(self.size.0, self.sidebar_hidden, self.sidebar_cols);
                 self.mode = Mode::Menu {
                     selected: 0,
-                    context: Some(MenuContext { pane: None, target, parked: None, title: "add to workstream…".into(), items, at: self.menu_at.take().unwrap_or((side + 2, 2)) }),
+                    context: Some(MenuContext { pane: None, target, parked: None, title: "move to workstream…".into(), items, at: self.menu_at.take().unwrap_or((side + 2, 2)) }),
                 };
             }
             Action::AddToWorkstream(n) => {
@@ -2573,7 +2580,7 @@ impl App {
             }
             Action::LeaveWorkstream => {
                 if let Some(slot) = self.current_loc() {
-                    self.remove_from_workstream(&slot);
+                    self.split_out(&slot);
                 }
             }
             Action::ReleaseWorkstream => match self.current_loc().filter(|l| self.is_workstream(l)) {
@@ -2669,11 +2676,9 @@ impl App {
             // From a pane's menu: where you are, since you chose the spot.
             Action::ResumeParkedWorkstream(n) => self.resume_parked_workstream(n as usize),
             Action::ForgetParkedWorkstream(n) => {
-                if (n as usize) < self.parked_workstreams.len() {
-                    let gone = self.parked_workstreams.remove(n as usize);
-                    self.save();
-                    self.full_redraw = true;
-                    self.say(format!("forgot {}; its branches stay parked in their repos", gone.name));
+                if let Some(pw) = self.parked_workstreams.get(n as usize) {
+                    let label = format!("discard {}'s parked changes? (its branches are kept)", pw.name);
+                    self.mode = Mode::Confirm { label, action: Confirm::DiscardParkedWorkstream(n as usize) };
                 }
             }
             Action::ContextMenu => self.open_focused_menu(),
@@ -2748,6 +2753,17 @@ impl App {
                 }
             }
             Action::ReleaseSlot => match self.current_loc() {
+                // A workstream, or the only slot of one: all of it goes.
+                Some(loc) if self.is_workstream(&loc) || self.workstream_of(&loc).is_some_and(|ws| self.members(&ws).len() == 1) => {
+                    let ws = self.workstream_of(&loc).unwrap_or(loc);
+                    match self.members(&ws).len() {
+                        0 => self.say("this workstream has no slots to release"),
+                        n => {
+                            let label = format!("release {} and its {n} slot(s)? unfinished work is parked", ws.slot.clone().unwrap_or_default());
+                            self.mode = Mode::Confirm { label, action: Confirm::ReleaseWorkstream(ws) };
+                        }
+                    }
+                }
                 Some(loc) if loc.slot.is_some() && !self.projects[loc.project].is_unclassified() => {
                     let label = format!(
                         "release {}? its panes move back to the checkout; uncommitted work is stashed",
@@ -2770,6 +2786,13 @@ impl App {
             Action::Base => match self.current_loc() {
                 Some(loc) if !self.projects[loc.project].is_unclassified() => {
                     self.show_location(Loc { project: loc.project, slot: None })
+                }
+                // A workstream: the checkout of the repo it's working in.
+                Some(loc) if self.slot_here().is_some_and(|s| s != loc) || !self.members(&loc).is_empty() => {
+                    let slot = self.slot_here().filter(|s| *s != loc).or_else(|| self.members(&loc).into_iter().next());
+                    if let Some(slot) = slot {
+                        self.show_location(Loc { project: slot.project, slot: None });
+                    }
                 }
                 Some(_) => self.say("scratch sessions have no base — ⌥1–9 picks a session"),
                 None => {}
@@ -2838,6 +2861,8 @@ impl App {
             }
             Action::RemovePlace => match self.current_loc() {
                 None => self.say("nothing to remove here"),
+                // A workstream holding slots is released, not just removed.
+                Some(loc) if self.is_workstream(&loc) && !self.members(&loc).is_empty() => self.run(Action::ReleaseSlot),
                 Some(loc) if self.projects[loc.project].is_unclassified() => {
                     let n = self.panes.iter().filter(|p| p.loc == loc).count();
                     let label = format!("remove {} from velmux? {n} pane(s) close", self.loc_name(&loc));
@@ -2954,15 +2979,7 @@ impl App {
             Ok(id) => {
                 let mut tab = Tab::new(Layout::Leaf(id), None);
                 tab.name = Some("history".into());
-                match self.views.get_mut(&loc) {
-                    Some(view) => {
-                        view.tabs.push(tab);
-                        view.set_active(view.tabs.len() - 1);
-                    }
-                    None => {
-                        self.views.insert(loc.clone(), View::single(tab));
-                    }
-                }
+                self.push_tab(&loc, tab);
                 self.focus = Some(id);
                 self.relayout();
             }
@@ -3116,15 +3133,7 @@ impl App {
             Ok(id) => {
                 let mut tab = Tab::new(Layout::Leaf(id), None);
                 tab.name = Some(name.into());
-                match self.views.get_mut(&loc) {
-                    Some(view) => {
-                        view.tabs.push(tab);
-                        view.set_active(view.tabs.len() - 1);
-                    }
-                    None => {
-                        self.views.insert(loc.clone(), View::single(tab));
-                    }
-                }
+                self.push_tab(&loc, tab);
                 self.focus = Some(id);
                 self.current = Some(loc);
                 self.relayout();
@@ -3161,15 +3170,7 @@ impl App {
             Ok(id) => {
                 let mut tab = Tab::new(Layout::Leaf(id), None);
                 tab.name = Some("settings".into());
-                match self.views.get_mut(&loc) {
-                    Some(view) => {
-                        view.tabs.push(tab);
-                        view.set_active(view.tabs.len() - 1);
-                    }
-                    None => {
-                        self.views.insert(loc.clone(), View::single(tab));
-                    }
-                }
+                self.push_tab(&loc, tab);
                 self.settings_pane = Some(id);
                 self.focus = Some(id);
                 self.current = Some(loc);
@@ -3241,22 +3242,42 @@ impl App {
     }
 
     /// A new tab in the current location, starting with a shell.
+    /// Open `tab` as the place's active one; in a workstream (which has one
+    /// tab) its panes join that tab as splits instead.
+    fn push_tab(&mut self, loc: &Loc, tab: Tab) {
+        let ws = self.workstream_of(loc).or_else(|| self.is_workstream(loc).then(|| loc.clone()));
+        if let Some(ws) = ws {
+            for id in tab.layout.leaves() {
+                if let Some(p) = self.panes.iter_mut().find(|p| p.id == id) {
+                    p.loc = ws.clone();
+                }
+                self.insert_into_view(&ws, id, None);
+            }
+            self.current = Some(ws);
+            return;
+        }
+        match self.views.get_mut(loc) {
+            Some(view) => {
+                view.tabs.push(tab);
+                view.set_active(view.tabs.len() - 1);
+            }
+            None => {
+                self.views.insert(loc.clone(), View::single(tab));
+            }
+        }
+    }
+
     fn new_tab(&mut self) {
         let Some(loc) = self.current_loc() else {
             return self.say("not in a git repo — run velmux from inside one");
         };
+        if self.is_workstream(&loc) || self.workstream_of(&loc).is_some() {
+            return self.toast("a workstream has one tab: split it instead");
+        }
         match self.launch(&loc, Kind::Shell, LaunchOpts::default()) {
             Ok(id) => {
                 let tab = Tab::new(Layout::Leaf(id), None);
-                match self.views.get_mut(&loc) {
-                    Some(view) => {
-                        view.tabs.push(tab);
-                        view.set_active(view.tabs.len() - 1);
-                    }
-                    None => {
-                        self.views.insert(loc.clone(), View::single(tab));
-                    }
-                }
+                self.push_tab(&loc, tab);
                 self.focus = Some(id);
                 self.current = Some(loc);
                 self.relayout();
@@ -3311,6 +3332,7 @@ impl App {
     }
 
     fn show_location(&mut self, loc: Loc) {
+        let loc = self.workstream_of(&loc).unwrap_or(loc);
         if self.copy.is_some() {
             self.exit_copy();
         }
@@ -3332,7 +3354,8 @@ impl App {
         let locs: Vec<Loc> = ui::display_rows(self)
             .into_iter()
             .filter_map(|r| match r {
-                ui::Row::Location(loc) => Some(loc),
+                // (A workstream's slots show as the workstream: skip them.)
+                ui::Row::Location(loc) if self.workstream_of(&loc).is_none() => Some(loc),
                 _ => None,
             })
             .collect();
@@ -3377,7 +3400,7 @@ impl App {
     fn confirm(&mut self, action: Confirm) {
         match action {
             Confirm::Quit => self.quit = true,
-            Confirm::Release(loc) => self.release_moving_panes(loc),
+            Confirm::Release(loc) => self.release_moving_panes(loc, Vec::new()),
             Confirm::GhosttyKeys => match crate::ghostty::install(&crate::ghostty_lines(&self.keymap)) {
                 Ok(path) => {
                     let msg = format!("added velmux's keybinds to {} — reload Ghostty's config (⌘⇧,)", path.display());
@@ -3395,6 +3418,22 @@ impl App {
                 self.refresh_slots();
             }
             Confirm::ReleaseWorkstream(loc) => self.release_workstream(loc),
+            Confirm::DiscardParkedWorkstream(n) => {
+                let branches = self.parked_branches(n);
+                if n < self.parked_workstreams.len() {
+                    let gone = self.parked_workstreams.remove(n);
+                    for (project, branch) in branches {
+                        if let Some(pool) = self.projects[project].pool.clone() {
+                            if let Err(e) = pool.discard(&branch) {
+                                self.say(format!("discarding {branch} failed: {e:#}"));
+                            }
+                        }
+                    }
+                    self.say(format!("discarded {}'s parked changes", gone.name));
+                    self.save();
+                    self.refresh_slots();
+                }
+            }
             Confirm::CleanMerged(project) => {
                 let Some(pool) = self.projects[project].pool.clone() else { return };
                 let merged = self.merged_parked(project);
@@ -3485,6 +3524,11 @@ impl App {
                 }
             }
         }
+        // A workstream's slot: a pane in the workstream, working in the slot.
+        if let Some(ws) = self.workstream_of(&loc) {
+            let cwd = opts.cwd.clone().or_else(|| self.loc_cwd(&loc));
+            return self.spawn_with(ws, kind, dir, LaunchOpts { cwd, ..opts });
+        }
         match self.launch(&loc, kind, opts) {
             Ok(id) => {
                 self.insert_into_view(&loc, id, dir);
@@ -3559,7 +3603,15 @@ impl App {
                 ("VELMUX_BASE".to_string(), pool.base.to_string_lossy().into_owned()),
                 ("VELMUX_POOL_DIR".to_string(), pool.dir.to_string_lossy().into_owned()),
             ],
-            (None, Some(id)) if self.is_workstream(loc) => vec![("VELMUX_WORKSTREAM".to_string(), id.clone())],
+            (None, Some(id)) if self.is_workstream(loc) => {
+                let mut env = vec![("VELMUX_WORKSTREAM".to_string(), id.clone())];
+                // Working in one of its slots: that slot's ports.
+                let slot = self.members(loc).into_iter().find(|m| self.loc_cwd(m).is_some_and(|d| cwd.starts_with(&d)));
+                if let Some((pool, sid)) = slot.and_then(|m| Some((self.projects[m.project].pool.clone()?, m.slot?))) {
+                    env.extend(pool.slot_env(&sid));
+                }
+                env
+            }
             (None, _) => Vec::new(),
         };
         env.extend(agent_env);

@@ -8,18 +8,11 @@ impl App {
         let Some((_, row)) = ui::sidebar_rows(self, self.size.1).into_iter().find(|(ry, _)| *ry == y) else { return };
         if let ui::Row::ParkedWorkstream(i) = row {
             let Some(pw) = self.parked_workstreams.get(i) else { return };
-            let items = vec![("resume workstream", Action::ResumeParkedWorkstream(i as u8)), ("forget it (branches stay parked)", Action::ForgetParkedWorkstream(i as u8))];
+            let items = vec![("resume workstream", Action::ResumeParkedWorkstream(i as u8)), ("discard its parked changes…", Action::ForgetParkedWorkstream(i as u8))];
             let first_repo = || self.projects.iter().position(|p| !p.removed && !p.is_unclassified()).map(|p| Loc { project: p, slot: None });
             let Some(target) = self.current_loc().or_else(first_repo) else { return };
             let title = format!("parked · {}", pw.name);
             self.mode = Mode::Menu { selected: 0, context: Some(MenuContext { pane: None, target, parked: None, title, items, at: (x, y) }) };
-            return;
-        }
-        if let ui::Row::Parked(p, i) = row {
-            let Some(branch) = self.projects[p].parked.get(i).map(|v| v.branch.clone()) else { return };
-            let items = vec![("resume in a slot", Action::ResumeParked), ("discard changes…", Action::DiscardParked)];
-            let context = MenuContext { pane: None, target: Loc { project: p, slot: None }, parked: Some(branch.clone()), title: format!("parked · {branch}"), items, at: (x, y) };
-            self.mode = Mode::Menu { selected: 0, context: Some(context) };
             return;
         }
         let target = match row {
@@ -81,10 +74,9 @@ impl App {
                 }
                 items.push(("sync with base", Action::SyncSlot));
                 // Workstreams: join one (or start one) with this slot, or leave its own.
-                if self.workstream_of(&target).is_some() {
-                    items.push(("leave workstream", Action::LeaveWorkstream));
-                } else {
-                    items.push(("add to workstream…", Action::AddToWorkstream(u8::MAX)));
+                items.push(("move to workstream…", Action::AddToWorkstream(u8::MAX)));
+                if self.workstream_of(&target).is_some_and(|ws| self.members(&ws).len() > 1) {
+                    items.push(("move to its own workstream", Action::LeaveWorkstream));
                 }
                 match pr {
                     Some(p) => {
@@ -100,7 +92,6 @@ impl App {
                 items.extend([
                     ("open in browser", Action::OpenBrowser),
                     ("shell here", Action::NewShell),
-                    ("new tab", Action::NewTab),
                     ("open in editor", Action::NewEditor),
                     ("copy path", Action::CopyPath),
                     ("rename slot", Action::RenameLocation),
@@ -121,17 +112,19 @@ impl App {
                         items.push(("push & open PRs", Action::PushWorkstream));
                     }
                 }
+                // (One tab, one Claude: no new tab, and its Claude, not another.)
                 items.extend([
-                ("claude here", Action::AgentHere),
-                ("claude here", Action::AgentHere),
+                ("its claude", Action::AgentHere),
                 ("shell here", Action::NewShell),
-                ("new tab", Action::NewTab),
                 ("open in editor", Action::NewEditor),
                 ("copy path", Action::CopyPath),
                 ("rename workstream", Action::RenameLocation),
-                ("release workstream…", Action::ReleaseWorkstream),
-                ("remove workstream", Action::RemovePlace),
                 ]);
+                if self.members(&target).is_empty() {
+                    items.push(("remove workstream", Action::RemovePlace));
+                } else {
+                    items.push(("release workstream…", Action::ReleaseWorkstream));
+                }
                 items
             }
             (true, _) => vec![
@@ -201,12 +194,17 @@ impl App {
                     if self.copy.is_some() {
                         self.exit_copy();
                     }
-                    self.go_to(c.target);
+                    self.go_to(c.target.clone());
                 }
                 if let Some(id) = c.pane.filter(|id| self.pane(*id).is_some()) {
                     self.focus = Some(id);
                 }
+                // A workstream's slot shows as its workstream; the item still
+                // acts on the slot.
+                let slot = (c.target.slot.is_some() && self.workstream_of(&c.target).is_some()).then_some(c.target);
+                self.acting_on = slot;
                 self.run(action);
+                self.acting_on = None;
                 self.menu_at = None;
             }
             None => {

@@ -9,12 +9,14 @@
 use super::*;
 
 /// What an agent in a workstream is told.
-pub(super) const PROMPT: &str = "You are running inside velmux, in the workstream \"{name}\": work that spans \
-     more than one repo. This folder holds a link to each of its slots, named after the repo (a git worktree on \
-     its own branch, dependencies installed); make your changes inside those subfolders, committing in each \
-     repo's own git. To bring another repo in, run `velmux claim <short-branch-name> --repo <repo name>`: it \
-     claims a slot there and links it here. Don't release the slots yourself: the user releases the workstream \
-     when it's done.";
+pub(super) const PROMPT: &str = "You are running inside velmux, in the workstream \"{name}\": one piece of \
+     work, which can hold slots from several repos. This folder holds a link to each of its slots, named after the \
+     repo (a git worktree on its own branch, dependencies installed); make your changes inside those subfolders, \
+     committing in each repo's own git. Before changing any repo's code, claim a slot for it here with `velmux \
+     claim <short-branch-name> --repo <repo name>` (it's linked into this folder); never edit a repo's checkout. \
+     If this workstream has no slots yet it's a scratch session: talk, plan, explore, and claim the first slot \
+     as soon as the work turns out to belong in a repo. Don't release the slots yourself: the user releases the \
+     workstream when it's done.";
 
 impl App {
     /// Start a new workstream's Claude in it, without leaving where you are.
@@ -111,6 +113,35 @@ impl App {
         }
     }
 
+    /// The repo a claim in workstream `ws` from `pane` means when it names
+    /// none: the one whose slot the pane is working in, else its only repo.
+    fn default_repo(&self, ws: &Loc, pane: u64) -> Option<usize> {
+        let members = self.members(ws);
+        let cwd = self.pane(pane).and_then(|p| p.fg.cwd.clone());
+        if let Some(m) = members.iter().find(|m| self.loc_cwd(m).zip(cwd.as_ref()).is_some_and(|(d, c)| c.starts_with(d))) {
+            return Some(m.project);
+        }
+        let mut repos: Vec<usize> = members.iter().map(|m| m.project).collect();
+        repos.dedup();
+        (repos.len() == 1).then(|| repos[0])
+    }
+
+    /// The slot a slot action (sync, its PR, its port) means here: the place
+    /// itself, or in a workstream its only slot, or the one the focused pane
+    /// is working in.
+    pub(super) fn slot_here(&self) -> Option<Loc> {
+        let loc = self.current_loc()?;
+        if !self.is_workstream(&loc) {
+            return Some(loc);
+        }
+        let members = self.members(&loc);
+        if members.len() == 1 {
+            return members.into_iter().next();
+        }
+        let cwd = self.focused().and_then(|p| p.fg.cwd.clone())?;
+        members.into_iter().find(|m| self.loc_cwd(m).is_some_and(|d| cwd.starts_with(&d)))
+    }
+
     /// A workstream slot's own conversations, parked when it joined.
     pub(super) fn member_sessions(&self, slot: &Loc) -> Vec<String> {
         let (Some(ws), Some(base)) = (self.workstream_of(slot), self.projects.get(slot.project).and_then(|p| p.base())) else { return Vec::new() };
@@ -149,8 +180,8 @@ impl App {
     /// A new, empty workstream called `name`, in folder `dir` (a parked one's,
     /// resumed) or a fresh one.
     pub(super) fn new_workstream(&mut self, name: &str, dir: Option<PathBuf>) -> Option<Loc> {
-        let name: String = name.trim().replace('/', "-");
-        let name = name.trim_start_matches('.').to_string();
+        // (Its folder has a name of its own, so a branch's slashes can stay.)
+        let name = name.trim().trim_start_matches('.').to_string();
         if name.is_empty() {
             return None;
         }
@@ -179,16 +210,24 @@ impl App {
         let (Some(base), Some(id)) = (self.projects.get(slot.project).and_then(|p| p.base()).map(Path::to_path_buf), slot.slot.clone()) else {
             return;
         };
+        // The workstream has one Claude: the slot's own conversations (in the
+        // slot, or in the workstream it leaves empty) are parked with it, to
+        // come back if it leaves; that workstream's other panes come along,
+        // and it goes.
+        let mut sessions = Vec::new();
+        let mut emptied = None;
         if let Some(old) = self.workstream_of(slot) {
             if &old == ws {
                 return;
             }
             self.remove_from_workstream(slot);
+            if self.members(&old).is_empty() {
+                emptied = Some(old);
+            }
         }
-        // The workstream has one Claude: the slot's own conversations are
-        // parked with it, to come back if it leaves.
-        let mut sessions = Vec::new();
-        for pane in self.panes.iter_mut().filter(|p| &p.loc == slot && (p.agent.is_some() || p.kind == Kind::Agent)) {
+        let agent = |p: &Pane| p.agent.is_some() || p.kind == Kind::Agent;
+        let from = |p: &Pane| &p.loc == slot || emptied.as_ref() == Some(&p.loc);
+        for pane in self.panes.iter_mut().filter(|p| from(p) && agent(p)) {
             sessions.extend(pane.session.clone());
             pane.kill();
         }
@@ -196,11 +235,56 @@ impl App {
             members.push(session::Member { base, slot: id, sessions });
         }
         self.link_workstream(ws);
+        if let Some(old) = emptied {
+            let others: Vec<u64> = self.panes.iter().filter(|p| p.loc == old && !agent(p)).map(|p| p.id).collect();
+            for pane in others {
+                self.move_pane(pane, ws.clone());
+            }
+            self.remove_workstream(old);
+        }
         self.full_redraw = true;
         self.save();
     }
 
-    /// Take a slot out of its workstream (back into its repo's list).
+    /// Every slot is in a workstream: one claimed on its own (by hand, by a
+    /// Claude in a repo's checkout, or outside velmux) gets one of its own,
+    /// named after its branch, and the panes open in it move there.
+    pub(super) fn wrap_slot(&mut self, slot: &Loc) -> Option<Loc> {
+        if let Some(ws) = self.workstream_of(slot) {
+            return Some(ws);
+        }
+        let project = self.projects.get(slot.project)?;
+        let base = project.base()?.to_path_buf();
+        let id = slot.slot.clone()?;
+        let name = project.slots.iter().find(|s| s.id == id).and_then(|s| s.branch.clone()).unwrap_or_else(|| format!("{}-{id}", project.name()));
+        let ws = self.new_workstream(&name, None)?;
+        if let Some(members) = self.folder_mut(&ws).and_then(|f| f.members.as_mut()) {
+            members.push(session::Member { base, slot: id, sessions: Vec::new() });
+        }
+        self.link_workstream(&ws);
+        let here: Vec<u64> = self.panes.iter().filter(|p| &p.loc == slot).map(|p| p.id).collect();
+        for pane in here {
+            self.move_pane(pane, ws.clone());
+        }
+        if self.current.as_ref() == Some(slot) {
+            self.current = Some(ws.clone());
+        }
+        self.full_redraw = true;
+        self.save();
+        Some(ws)
+    }
+
+    /// Take a slot out of its workstream into one of its own.
+    pub(super) fn split_out(&mut self, slot: &Loc) {
+        if self.workstream_of(slot).is_some_and(|ws| self.members(&ws).len() > 1) {
+            self.remove_from_workstream(slot);
+            self.wrap_slot(slot);
+        } else {
+            self.toast("it's the only slot in its workstream");
+        }
+    }
+
+    /// Take a slot out of its workstream.
     pub(super) fn remove_from_workstream(&mut self, slot: &Loc) {
         let Some(ws) = self.workstream_of(slot) else { return };
         let base = self.projects[slot.project].base().map(Path::to_path_buf);
@@ -284,7 +368,26 @@ impl App {
     /// workstream. Repos whose slots aren't known yet are left alone.
     pub(super) fn prune_workstreams(&mut self) {
         self.sweep_workstream_dirs();
+        // (A claim in flight wraps its own slot when it's done.)
+        let claiming = self.jobs.iter().any(|(k, _)| k.starts_with("claim "));
+        if !claiming {
+            self.wrap_parked_branches();
+            let loose: Vec<Loc> = self
+                .projects
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| !p.removed && !p.is_unclassified())
+                .flat_map(|(i, p)| p.slots.iter().filter(|s| s.status == Status::InUse).map(move |s| Loc { project: i, slot: Some(s.id.clone()) }))
+                .filter(|l| self.workstream_of(l).is_none())
+                .collect();
+            for slot in loose {
+                self.wrap_slot(&slot);
+            }
+        }
         self.prune_parked_workstreams();
+        for ws in self.workstreams() {
+            self.one_tab(&ws);
+        }
         for ws in self.workstreams() {
             let before = self.folder(&ws).and_then(|f| f.members.clone()).unwrap_or_default();
             let keep: Vec<session::Member> = before
@@ -299,10 +402,15 @@ impl App {
                 .cloned()
                 .collect();
             if keep.len() != before.len() {
+                let emptied = keep.is_empty();
                 if let Some(f) = self.folder_mut(&ws) {
                     f.members = Some(keep);
                 }
                 self.link_workstream(&ws);
+                // Its last slot released on its own, with nothing open in it: done.
+                if emptied && !self.panes.iter().any(|p| p.loc == ws) {
+                    self.remove_workstream(ws);
+                }
                 self.save();
             } else {
                 // Slot paths may have changed (or the folder been cleared): keep links right.
@@ -333,18 +441,23 @@ impl App {
             let name = ws.slot.clone().unwrap_or_default();
             let path = self.folder(&ws).map(|f| f.path.clone());
             self.parked_workstreams.retain(|p| p.name != name);
-            self.parked_workstreams.push(session::ParkedWorkstream { name, branches, sessions, parked_at: velmux_pool::state::now(), path });
+            self.parked_workstreams.push(session::ParkedWorkstream { name, branches, sessions: sessions.clone(), parked_at: velmux_pool::state::now(), path });
         }
         // The workstream's own panes (the conversation that worked across the
         // repos) go to its first repo's checkout, still running.
         let to = members.first().map(|m| Loc { project: m.project, slot: None });
         for slot in members {
-            self.release_moving_panes(slot);
+            // Its Claude goes with each branch too (claimed back by hand, it returns).
+            self.release_moving_panes(slot, sessions.clone());
         }
         if let Some(to) = to {
-            let own: Vec<u64> = self.panes.iter().filter(|p| p.loc == ws).map(|p| p.id).collect();
-            for id in &own {
-                self.move_pane(*id, to.clone());
+            let own: Vec<(u64, Option<Loc>)> = self.panes.iter().filter(|p| p.loc == ws).map(|p| (p.id, p.home.clone())).collect();
+            for (id, home) in &own {
+                let dest = home.clone().filter(|h| !self.projects[h.project].removed).unwrap_or_else(|| to.clone());
+                if let Some(p) = self.panes.iter_mut().find(|p| p.id == *id) {
+                    p.home = None;
+                }
+                self.move_pane(*id, dest);
             }
             if !own.is_empty() && self.current.as_ref() == Some(&ws) {
                 self.go_to(to);
@@ -399,7 +512,7 @@ impl App {
                     None => return fail(format!("can't make a workstream called {name:?}")),
                 },
             },
-            None => self.is_workstream(&here).then(|| here.clone()),
+            None => self.is_workstream(&here).then(|| here.clone()).or_else(|| self.workstream_of(&here)),
         };
         let project = match &repo {
             Some(r) => match self.repo_named(r) {
@@ -410,7 +523,11 @@ impl App {
                 }
             },
             None if !self.projects[here.project].is_unclassified() => here.project,
-            None => return fail("say which repo the slot is in: velmux claim <branch> --repo <repo>".into()),
+            // In a workstream: the repo of the slot this pane works in, or its only repo.
+            None => match ws.as_ref().and_then(|ws| self.default_repo(ws, pane)) {
+                Some(p) => p,
+                None => return fail("say which repo the slot is in: velmux claim <branch> --repo <repo>".into()),
+            },
         };
         let for_pane = Some((pane, stream));
         match ws {
@@ -449,6 +566,44 @@ impl App {
         Some(self.projects.len() - 1)
     }
 
+    /// A parked branch is always part of a parked workstream: one parked on
+    /// its own (a slot released alone, or outside velmux) gets one of its own.
+    fn wrap_parked_branches(&mut self) {
+        let mut add = Vec::new();
+        for (i, p) in self.projects.iter().enumerate().filter(|(_, p)| !p.removed && !p.is_unclassified() && !p.slots.is_empty()) {
+            let Some(base) = p.base() else { continue };
+            for parked in p.parked.iter().filter(|w| !self.in_parked_workstream(i, &w.branch)) {
+                add.push(session::ParkedWorkstream {
+                    name: parked.branch.clone(),
+                    branches: vec![(base.to_path_buf(), parked.branch.clone())],
+                    sessions: parked.sessions.clone(),
+                    parked_at: parked.parked_at,
+                    path: None,
+                });
+            }
+        }
+        if !add.is_empty() {
+            self.parked_workstreams.extend(add);
+            self.full_redraw = true;
+            self.save();
+        }
+    }
+
+    /// A workstream has one tab: panes in any others join it, as splits.
+    pub(super) fn one_tab(&mut self, ws: &Loc) {
+        let Some(view) = self.views.get_mut(ws) else { return };
+        if view.tabs.len() < 2 {
+            return;
+        }
+        let extra: Vec<u64> = view.tabs[1..].iter().flat_map(|t| t.layout.leaves()).collect();
+        view.tabs.truncate(1);
+        view.set_active(0);
+        for id in extra {
+            self.insert_into_view(ws, id, None);
+        }
+        self.relayout();
+    }
+
     /// A parked workstream's branches that are still parked: (repo, branch).
     pub fn parked_branches(&self, i: usize) -> Vec<(usize, String)> {
         let Some(pw) = self.parked_workstreams.get(i) else { return Vec::new() };
@@ -477,8 +632,10 @@ impl App {
         }
         let pw = self.parked_workstreams.remove(i);
         let Some(ws) = self.new_workstream(&pw.name, pw.path.clone().filter(|p| p.is_dir())) else { return };
+        // Its Claude is the workstream's own conversation, resumed below, not
+        // each branch's.
         for (project, branch) in &branches {
-            if let Some(job) = self.claim_in(*project, Some(branch.clone()), None) {
+            if let Some(job) = self.claim_resuming(*project, Some(branch.clone()), None, Vec::new()) {
                 self.claim_into.insert(job, ws.clone());
             }
         }
