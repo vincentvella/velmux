@@ -5,6 +5,8 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-08
+
 ### Fixed
 
 - `⏏ free` on a merged slot in a workstream holding several offered to
@@ -536,7 +538,8 @@ The first release.
   and CI status per slot, per-slot ports, and live restarts that keep every
   pane running.
 
-[Unreleased]: https://github.com/vincentvella/velmux/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/vincentvella/velmux/compare/v0.25.1...HEAD
+[0.25.1]: https://github.com/vincentvella/velmux/releases/tag/v0.25.1
 [0.25.0]: https://github.com/vincentvella/velmux/releases/tag/v0.25.0
 [0.24.0]: https://github.com/vincentvella/velmux/releases/tag/v0.24.0
 [0.23.0]: https://github.com/vincentvella/velmux/releases/tag/v0.23.0
