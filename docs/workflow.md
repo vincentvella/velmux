@@ -67,7 +67,7 @@ where to look:
 - **Not finished**: release it anyway (its menu, or the agent runs
   `velmux release`). Uncommitted work is **parked** on its branch and the slot
   is reset, dependencies kept. The workstream waits as a parked one
-  (`◌ feat/x`); click it for **resume workstream**: the work and its
+  (`▫ feat/x`); click it for **resume workstream**: the work and its
   conversation come back in whatever slots are free.
 - Parked work you'll never come back to gets flagged after 30 days; the repo's
   menu clears it out.

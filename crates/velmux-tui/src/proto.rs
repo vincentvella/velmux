@@ -36,6 +36,8 @@ pub enum ClientMsg {
     ClosePane { pane: u64 },
     /// One-shot: move a pane to a repo's base checkout (`velmux move`).
     MoveTo { pane: u64, repo: String },
+    /// One-shot: rename a workstream (`velmux workstream --rename`).
+    RenameWorkstream { from: String, to: String },
 }
 
 pub enum ServerMsg {
@@ -114,6 +116,7 @@ impl ClientMsg {
                 p.extend_from_slice(repo.as_bytes());
                 write_frame(w, 14, &p)
             }
+            ClientMsg::RenameWorkstream { from, to } => write_frame(w, 15, serde_json::json!({ "from": from, "to": to }).to_string().as_bytes()),
             ClientMsg::ImportHerdr { path, with_latest_claude } => {
                 let mut p = vec![*with_latest_claude as u8];
                 p.extend_from_slice(path.as_os_str().as_encoded_bytes());
@@ -152,6 +155,11 @@ impl ClientMsg {
                 pane: u64::from_be_bytes(p[..8].try_into().unwrap()),
                 repo: String::from_utf8_lossy(&p[8..]).into_owned(),
             }),
+            15 => {
+                let v: serde_json::Value = serde_json::from_slice(&p).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+                Ok(ClientMsg::RenameWorkstream { from: text("from"), to: text("to") })
+            }
             11 if p.len() > 8 => {
                 let v: serde_json::Value = serde_json::from_slice(&p[8..]).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                 let text = |k: &str| v[k].as_str().map(String::from);
@@ -213,6 +221,16 @@ mod tests {
                 assert_eq!(pane, 16);
                 assert_eq!(repo, "~/Workspace/kino");
             }
+            _ => panic!("read back as another message"),
+        }
+    }
+
+    #[test]
+    fn rename_workstream_round_trips() {
+        let mut buf = Vec::new();
+        ClientMsg::RenameWorkstream { from: "feat/x".into(), to: "Saved cards".into() }.write(&mut buf).unwrap();
+        match ClientMsg::read(&mut buf.as_slice()).unwrap() {
+            ClientMsg::RenameWorkstream { from, to } => assert_eq!((from.as_str(), to.as_str()), ("feat/x", "Saved cards")),
             _ => panic!("read back as another message"),
         }
     }

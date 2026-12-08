@@ -5,21 +5,25 @@ slots it holds, from one repo or several (an API change and the app that uses
 it). Repos are where slots come from; the workstream is what you work in.
 
 ```
-WORKSTREAMS                +
-  ◇ Saved cards checkout   ●
-    ▣ feat/saved-cards
-      @2 webapp · #142✓
-    ▣ feat/saved-cards
-      @1 api · ↓3
-  ◌ checkout   2 branches · 3h
+WORKSTREAMS                  +
+◆ Saved cards checkout       ●
+├ ▪ feat/saved-cards
+│   @2 webapp · #142✓
+├ ▪ feat/saved-cards
+│   @1 api · ↓3
+└ ▫ feat/card-icons  2 files · 1h
+◇ Checkout     2 branches · 3h
 
-REPOS
- webapp            3 free
-   ◆ base
+POOL
+webapp                3/5 free
 
-SCRATCH                    +
-  ◇ scratch                ○
+SCRATCH                      +
+scratch                      ○
 ```
+
+Filled is live and hollow parked: a diamond is a workstream (`◆`, `◇`
+released with work parked), a square a slot (`▪`, `▫` a branch parked from
+it). `⌂` is a repo's checkout.
 
 A slot shows only under its workstream. A workstream's row sums up its slots'
 pull requests: `3 PR ✗1 …1 ⇡1` (how many, failing checks, checks still running,
@@ -38,16 +42,22 @@ notification) and its row shows **⏏ release**: a click hands it all back.
 Workstreams have English names: the claiming Claude's own title for its
 conversation ("Saved cards checkout"), else one made from the branch
 (`feat/saved-cards` is "Saved cards"). **rename workstream** (its menu, or
-`<prefix> W`) renames it everywhere: in velmux, for its Claude, and for
-`velmux workstream`.
+`<prefix> W`), or `velmux workstream --rename "<new name>"` (inside it, or
+`velmux workstream "<name>" --rename …` from anywhere), renames it everywhere:
+in velmux, for its Claude, and for `velmux workstream`.
 - **You claim a slot** (`<prefix> n`, a repo's menu): a workstream of its own,
   with its Claude started.
-- **A scratch session** (`<prefix> S`, the `+` on the Scratch heading, or the
-  `+` on the Workstreams heading for one with a name of your choosing) is a
-  workstream with no slots yet, listed under **Scratch**. Its Claude talks,
+- **A scratch session** (`<prefix> S`, or the `+` on the Scratch heading),
+  listed under **Scratch**, is a workstream not promoted yet. Its Claude talks,
   plans and explores, and claims the first slot (`velmux claim <branch> --repo
-  <repo>`) as soon as the work belongs in a repo; the session then moves up
-  among the workstreams, as that change's, and takes its name.
+  <repo>`) as soon as the work belongs in a repo: the session is then promoted
+  to a workstream, for good, and takes the change's name. **make it a
+  workstream…** in its menu promotes it by hand.
+- **The `+` on the Workstreams heading** starts a workstream with a name of your
+  choosing, and no slots yet.
+
+A workstream stays a workstream, with its tab and its Claude, whether it holds
+slots or not.
 - A slot claimed outside velmux (`velmux claim` in a plain terminal) gets a
   workstream of its own the next time velmux looks.
 
@@ -69,6 +79,13 @@ repo as a subfolder, and has each slot in reach. velmux also writes a
 `CLAUDE.md` there naming the slots and importing each repo's own `CLAUDE.md`,
 so their instructions load from the start. Panes there get
 `$VELMUX_WORKSTREAM`.
+
+## Parked branches
+
+A slot released from a workstream on its own (`velmux release` in it, from
+anywhere) parks its branch with the workstream: `▫ feat/x` under it. Click it
+to **resume** it back into that workstream, or **discard changes…**. Releasing
+the whole workstream takes its parked branches along.
 
 ## Moving slots between workstreams
 
@@ -100,7 +117,7 @@ move back to the checkout they came from (else its first repo's), still
 running. `velmux release` from its Claude does the same when it holds one
 slot; with several, it releases the slot the pane is working in. Released with
 work still unfinished, it's kept as one, folder and all:
-`◌ checkout   2 branches · 3h` under Workstreams. Click it for **resume
+`◇ checkout   2 branches · 3h` under Workstreams. Click it for **resume
 workstream**: it's made again in the same folder, every branch still parked is
 claimed back into it with its work, and its Claude resumes its conversation
 there. **discard its parked changes…** drops the parked work (the branches are

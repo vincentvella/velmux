@@ -6,6 +6,15 @@ impl App {
     /// Right-click on a sidebar row: the menu of things to do in that place.
     pub(super) fn open_context_menu(&mut self, x: u16, y: u16) {
         let Some((_, row)) = ui::sidebar_rows(self, self.size.1).into_iter().find(|(ry, _)| *ry == y) else { return };
+        // A workstream's parked branch: back into it, or drop its changes.
+        if let ui::Row::OwnedParked(ws, i) = &row {
+            let Some((base, branch)) = self.folder(ws).and_then(|f| f.parked.get(*i)).cloned() else { return };
+            let Some(project) = self.projects.iter().position(|p| !p.removed && p.base() == Some(base.as_path())) else { return };
+            let items = vec![("resume", Action::ResumeParked), ("discard changes…", Action::DiscardParked)];
+            let context = MenuContext { pane: None, target: Loc { project, slot: None }, parked: Some(branch.clone()), title: format!("parked · {branch}"), items, at: (x, y) };
+            self.mode = Mode::Menu { selected: 0, context: Some(context) };
+            return;
+        }
         if let ui::Row::ParkedWorkstream(i) = row {
             let Some(pw) = self.parked_workstreams.get(i) else { return };
             let items = vec![("resume workstream", Action::ResumeParkedWorkstream(i as u8)), ("discard its parked changes…", Action::ForgetParkedWorkstream(i as u8))];
@@ -112,6 +121,9 @@ impl App {
                         items.push(("push & open PRs", Action::PushWorkstream));
                     }
                 }
+                if self.is_scratch(&target) {
+                    items.push(("make it a workstream…", Action::Promote));
+                }
                 // (One tab, one Claude: no new tab, and its Claude, not another.)
                 items.extend([
                 ("its claude", Action::AgentHere),
@@ -180,7 +192,17 @@ impl App {
                     let project = c.target.project;
                     return match action {
                         Action::ResumeParked => {
-                            self.claim_in(project, Some(branch), None);
+                            // A workstream's own parked branch goes back into it.
+                            match self.owner_of(project, &branch) {
+                                Some(ws) => {
+                                    if let Some(job) = self.claim_in(project, Some(branch), None) {
+                                        self.claim_into.insert(job, ws);
+                                    }
+                                }
+                                None => {
+                                    self.claim_in(project, Some(branch), None);
+                                }
+                            }
                         }
                         _ => {
                             self.mode = Mode::Confirm {

@@ -130,6 +130,16 @@ pub fn move_pane_to(pane: u64, repo: String) -> anyhow::Result<String> {
     }
 }
 
+/// `velmux workstream --rename`: rename workstream `from` to `to` (the server
+/// makes it unique); what it says it did.
+pub fn rename_workstream(from: String, to: String) -> anyhow::Result<String> {
+    let reply = client::request(proto::ClientMsg::RenameWorkstream { from, to })?;
+    match reply.strip_prefix("error: ") {
+        Some(e) => anyhow::bail!("{e}"),
+        None => Ok(reply),
+    }
+}
+
 /// `velmux restart`: re-exec the running server (picking up a rebuilt binary)
 /// without stopping any pane.
 pub fn restart_server() -> anyhow::Result<()> {

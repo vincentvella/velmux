@@ -105,6 +105,12 @@ pub struct Folder {
     /// A workstream: slots from one or more repos, worked on together from
     /// this place (its folder links to each). `None`: a scratch session.
     pub members: Option<Vec<session::Member>>,
+    /// A workstream that's still a scratch session: listed under Scratch
+    /// until it's promoted (its Claude claims a slot, or you make it one).
+    pub scratch: bool,
+    /// Its branches released from it and parked: (repo checkout, branch).
+    /// Listed under it, to resume back into it.
+    pub parked: Vec<(PathBuf, String)>,
 }
 
 impl Project {
@@ -281,6 +287,8 @@ pub enum PromptFor {
     NewWorkstream(Option<Loc>),
     /// A branch for a slot in this repo, claimed into this workstream.
     ClaimInto { ws: Loc, project: usize },
+    /// A name for this scratch session, made a workstream.
+    Promote(Loc),
 }
 
 pub enum Confirm {
@@ -415,6 +423,13 @@ pub struct App {
     /// The width you've set the sidebar to (dragging its edge, `<prefix> <` / `>`).
     pub sidebar_cols: Option<u16>,
     pub sidebar_view: ui::SidebarView,
+    /// The sidebar scrolled by hand (its first row), else (`None`) following
+    /// the place you're in.
+    pub sidebar_scroll: Option<usize>,
+    /// The repo opened in the sidebar's pool (its checkout and claimed slots shown).
+    pub pool_open: Option<usize>,
+    /// A repo's page, shown in the pane area (its slots, at a glance).
+    pub overview: Option<usize>,
     /// Display order of projects (indices into `projects`, which never move,
     /// since locations refer to projects by index).
     pub project_order: Vec<usize>,
@@ -529,7 +544,8 @@ pub fn serve() -> Result<()> {
                     | ClientMsg::ClaimInto { .. }
                     | ClientMsg::Panes
                     | ClientMsg::ClosePane { .. }
-                    | ClientMsg::MoveTo { .. } => Event::Control(stream, first),
+                    | ClientMsg::MoveTo { .. }
+                    | ClientMsg::RenameWorkstream { .. } => Event::Control(stream, first),
                     _ => Event::Client(stream, first),
                 };
                 let _ = tx.send(ev);
@@ -683,6 +699,9 @@ impl App {
             sidebar_hidden: false,
             sidebar_cols: None,
             sidebar_view: ui::SidebarView::Spaces,
+            sidebar_scroll: None,
+            pool_open: None,
+            overview: None,
             project_order: Vec::new(),
             sidebar_drag: None,
             startup_warning,
@@ -808,6 +827,9 @@ impl App {
     /// A scratch session: a workstream with no slots yet, and its Claude.
     fn new_session(&mut self) {
         if let Some(ws) = self.new_workstream("scratch", None) {
+            if let Some(f) = self.folder_mut(&ws) {
+                f.scratch = true;
+            }
             self.go_to(ws.clone());
             self.open_workstream_agent(ws, LaunchOpts::default());
         }
@@ -912,7 +934,7 @@ impl App {
             id = format!("{wanted_id}-{n}");
             n += 1;
         }
-        folders.push(Folder { id: id.clone(), path: path.to_path_buf(), members: None });
+        folders.push(Folder { id: id.clone(), path: path.to_path_buf(), members: None, scratch: false, parked: Vec::new() });
         Loc { project, slot: Some(id) }
     }
 
@@ -976,6 +998,14 @@ impl App {
                     }
                     ClientMsg::ReleaseFor { pane } => self.release_for(pane),
                     ClientMsg::MoveTo { pane, repo } => self.move_for(pane, &repo),
+                    ClientMsg::RenameWorkstream { from, to } => match self.workstreams().into_iter().find(|w| w.slot.as_deref() == Some(from.as_str())) {
+                        Some(_) if to.trim().is_empty() => "error: give it a name".into(),
+                        Some(ws) => {
+                            let to = self.rename_workstream(&ws, &to);
+                            format!("renamed {from} to {}", to.slot.unwrap_or_default())
+                        }
+                        None => format!("error: no workstream {from:?}"),
+                    },
                     ClientMsg::ReportSession { pane, session } => match self.panes.iter_mut().find(|p| p.id == pane) {
                         Some(p) => {
                             p.session = Some(session);
@@ -1293,7 +1323,7 @@ impl App {
             ClientMsg::Resize { cols, rows } => self.resize(cols, rows),
             ClientMsg::Input(bytes) => self.input(&bytes),
             // Only valid as the first message of a control connection.
-            ClientMsg::ImportHerdr { .. } | ClientMsg::Restart | ClientMsg::Stop | ClientMsg::Debug | ClientMsg::ClaimFor { .. } | ClientMsg::ReleaseFor { .. } | ClientMsg::ReportSession { .. } | ClientMsg::ClaimInto { .. } | ClientMsg::Panes | ClientMsg::ClosePane { .. } | ClientMsg::MoveTo { .. } => {}
+            ClientMsg::ImportHerdr { .. } | ClientMsg::Restart | ClientMsg::Stop | ClientMsg::Debug | ClientMsg::ClaimFor { .. } | ClientMsg::ReleaseFor { .. } | ClientMsg::ReportSession { .. } | ClientMsg::ClaimInto { .. } | ClientMsg::Panes | ClientMsg::ClosePane { .. } | ClientMsg::MoveTo { .. } | ClientMsg::RenameWorkstream { .. } => {}
         }
     }
 
@@ -1422,7 +1452,7 @@ impl App {
                 .projects
                 .iter()
                 .flat_map(|p| &p.folders)
-                .map(|f| SavedFolder { id: f.id.clone(), path: f.path.clone(), members: f.members.clone() })
+                .map(|f| SavedFolder { id: f.id.clone(), path: f.path.clone(), members: f.members.clone(), scratch: f.scratch, parked: f.parked.clone() })
                 .collect(),
             views,
         }
@@ -1624,6 +1654,10 @@ impl App {
                 let loc = self.folder_loc(&f.id, &f.path);
                 if let Some(folder) = self.folder_mut(&loc) {
                     folder.members = f.members.clone();
+                    // (Saved before the flag: a slotless one velmux named is a scratch session.)
+                    let auto = f.members.as_ref().is_some_and(|m| m.is_empty()) && workstream::auto_scratch_name(&f.id);
+                    folder.scratch = f.scratch || auto;
+                    folder.parked = f.parked.clone();
                 }
             }
         }
@@ -2054,9 +2088,44 @@ impl App {
     /// Show a place: its active tab, focused where you left it.
     fn go_to(&mut self, loc: Loc) {
         let loc = self.workstream_of(&loc).unwrap_or(loc);
+        self.at_place(&loc);
         self.focus = self.views.get(&loc).and_then(|v| v.layout.leaves().first().copied());
         self.current = Some(loc);
+        self.follow_in_sidebar();
         self.full_redraw = true;
+    }
+
+    /// Going to a place: off the repo page; at a checkout, its repo opens
+    /// in the pool so it's in view.
+    fn at_place(&mut self, loc: &Loc) {
+        self.overview = None;
+        if loc.slot.is_none() && !self.projects[loc.project].is_unclassified() {
+            self.pool_open = Some(loc.project);
+        }
+    }
+
+    /// A repo's line in the pool, clicked: it opens there (or closes, if it
+    /// was open), and its page shows in the pane area.
+    pub(super) fn open_repo(&mut self, project: usize) {
+        if self.copy.is_some() {
+            self.exit_copy();
+        }
+        self.pool_open = if self.pool_open == Some(project) && self.overview == Some(project) { None } else { Some(project) };
+        self.overview = self.pool_open;
+        if self.overview.is_some() {
+            // Its keys (a new Claude, claim a slot) act in its checkout.
+            self.current = Some(Loc { project, slot: None });
+            self.focus = None;
+        }
+        self.full_redraw = true;
+    }
+
+    /// Going somewhere the sidebar, scrolled by hand, doesn't show: it
+    /// follows the place you're in again.
+    fn follow_in_sidebar(&mut self) {
+        if self.sidebar_scroll.is_some() && !ui::current_in_view(self, self.size.1) {
+            self.sidebar_scroll = None;
+        }
     }
 
     fn with_copy(&mut self, f: impl FnOnce(&mut Copy, &mut vt100::Parser<Term>)) {
@@ -2284,6 +2353,14 @@ impl App {
                         tab.name = (!answer.is_empty()).then_some(answer);
                     }
                     self.relayout();
+                }
+                PromptFor::Promote(ws) => {
+                    let ws = if answer.is_empty() { ws } else { self.rename_workstream(&ws, &answer) };
+                    if let Some(f) = self.folder_mut(&ws) {
+                        f.scratch = false;
+                    }
+                    self.full_redraw = true;
+                    self.save();
                 }
                 PromptFor::RenameLocation => {
                     // A workstream's name is the workstream's, not a label.
@@ -2585,6 +2662,12 @@ impl App {
                     self.open_url(url);
                 }
                 self.toast(&format!("opened {} PR(s)", urls.len()));
+            }
+            Action::Promote => {
+                if let Some(ws) = self.current_loc().filter(|l| self.is_scratch(l)) {
+                    let label = "name for the workstream (empty keeps its name)".into();
+                    self.mode = Mode::Prompt { label, input: String::new(), purpose: PromptFor::Promote(ws) };
+                }
             }
             Action::LeaveWorkstream => {
                 if let Some(slot) = self.current_loc() {
@@ -2889,6 +2972,7 @@ impl App {
                     ui::SidebarView::Spaces => ui::SidebarView::Agents,
                     ui::SidebarView::Agents => ui::SidebarView::Spaces,
                 };
+                self.sidebar_scroll = None;
                 self.full_redraw = true;
             }
             Action::RestartServer => {
@@ -3341,11 +3425,13 @@ impl App {
 
     fn show_location(&mut self, loc: Loc) {
         let loc = self.workstream_of(&loc).unwrap_or(loc);
+        self.at_place(&loc);
         if self.copy.is_some() {
             self.exit_copy();
         }
         self.focus = self.views.get(&loc).and_then(|v| v.last_focus.or_else(|| v.layout.leaves().first().copied()));
         self.current = Some(loc);
+        self.follow_in_sidebar();
         self.full_redraw = true;
     }
 
@@ -3363,7 +3449,9 @@ impl App {
             .into_iter()
             .filter_map(|r| match r {
                 // (A workstream's slots show as the workstream: skip them.)
-                ui::Row::Location(loc) if self.workstream_of(&loc).is_none() => Some(loc),
+                ui::Row::Location(loc) if self.workstream_of(&loc).is_none() && loc.slot.is_some() => Some(loc),
+                // Each repo's checkout, whether its repo is open in the pool or not.
+                ui::Row::Project(p) if !self.projects[p].is_unclassified() => Some(Loc { project: p, slot: None }),
                 _ => None,
             })
             .collect();
@@ -3492,7 +3580,8 @@ impl App {
 
     /// After removing a place: if you were there, go to the first remaining one.
     fn leave(&mut self, gone: &Loc) {
-        let here = self.current_loc();
+        // Where you really are (not a menu item's target, while it runs).
+        let here = self.focused().map(|p| p.loc.clone()).or_else(|| self.current.clone());
         let was_here = here.as_ref().is_some_and(|c| c == gone || (gone.slot.is_none() && c.project == gone.project && self.projects[c.project].removed));
         if was_here || self.focused().is_some_and(|p| p.loc == *gone) {
             self.current = None;
@@ -3519,6 +3608,7 @@ impl App {
     }
 
     fn spawn_with(&mut self, loc: Loc, kind: Kind, dir: Option<Dir>, opts: LaunchOpts) {
+        self.overview = None;
         // A workstream (or one of its slots) has one Claude: show that one.
         if kind == Kind::Agent {
             if let Some(ws) = self.is_workstream(&loc).then(|| loc.clone()).or_else(|| self.workstream_of(&loc)) {

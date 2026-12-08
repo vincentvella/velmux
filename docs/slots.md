@@ -79,10 +79,12 @@ still in the same conversation.
 ## Parked work
 
 Releasing a branch that still has work on it (uncommitted changes, or commits
-not on the base) **parks** it. Parked branches show under their repo:
+not on the base) **parks** it. A parked branch shows under the workstream it
+was released from:
 
 ```
-◌ feat/promo-banner   2 files · 3h
+◆ Promo
+└ ▫ feat/promo-banner   2 files · 3h
 ```
 
 Click one to **resume** it: a free slot is claimed on that branch, the stashed
