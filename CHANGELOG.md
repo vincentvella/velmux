@@ -25,7 +25,7 @@ What changed in each release of velmux. Each version links to its release
   only followed the place you were in, so its end could be out of reach).
 - The sidebar's repos are now the **Pool**: a line each, with its free slots
   out of all of them (`3/5 free`, its colour sliding from green through
-  yellow to red by the fraction free: 2/4 and 4/8 match; `no slots yet` for a
+  yellow to red by the fraction free: 2/4 and 4/8 match; `no slots` for a
   repo without a pool) and its
   checkout's agents and changes. Clicking one opens it in place (its checkout
   and claimed slots, each with its workstream) and shows its page in the pane

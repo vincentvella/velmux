@@ -416,7 +416,7 @@ pub fn free_of(app: &App, project: usize) -> Option<(String, Color)> {
     let t = &app.theme;
     let total = app.projects[project].slots.len();
     if total == 0 {
-        return Some(("no slots yet".into(), t.dim));
+        return Some(("no slots".into(), t.dim));
     }
     let free = free_slots(app, project);
     Some((format!("{free}/{total} free"), free_color(t, free, total)))
@@ -452,11 +452,14 @@ fn draw_pool_repo(app: &App, p: usize, y: u16, side: u16, current: Option<&Loc>,
     }
     let mut marks: Vec<(String, Style)> = Vec::new();
     let checkout = Loc { project: p, slot: None };
-    for (g, n, style) in rollup_of(t, app.panes.iter().filter(|q| q.loc == checkout)) {
+    // Its checkout's agents, when worth a look (working, needing you, done):
+    // an idle one isn't news here.
+    for (g, n, style) in rollup_of(t, app.panes.iter().filter(|q| q.loc == checkout)).into_iter().filter(|(g, ..)| *g != "○") {
         marks.push((if n > 1 { format!("{g}{n}") } else { g.to_string() }, style));
     }
+    // Its free slots, in a column of their own (right-aligned, one width).
     if let Some((text, color)) = free_of(app, p) {
-        marks.push((text, Style::new().fg(color)));
+        marks.push((format!("{text:>8}"), Style::new().fg(color)));
     }
     let badge_w = marks.iter().map(|(m, _)| m.chars().count() as u16).sum::<u16>() + marks.len().saturating_sub(1) as u16;
     let right_edge = side.saturating_sub(1);

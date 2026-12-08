@@ -2113,7 +2113,7 @@ fn the_sidebar_reorders_repos_by_drag_and_lists_agents() {
     drop(env.attach(&api));
     let ui = env.attach(&app);
     ui.wait_for(" api");
-    // A repo's row: its name (its free slots, or "no slots yet", sit at the right).
+    // A repo's row: its name (its free slots, or "no slots", sit at the right).
     let row = |name: &str| ui.screen().lines().position(|l| l.chars().take(12).collect::<String>().trim_end() == format!(" {name}")).unwrap_or(usize::MAX);
     let (first, second) = if row("app") < row("api") { ("app", "api") } else { ("api", "app") };
     // Drag the second repo above the first.
@@ -2370,7 +2370,7 @@ fn the_pool_lists_repos_and_opens_one_with_its_slots() {
     let ui = env.attach(&app);
     // A line a repo: its free slots out of all of them.
     ui.wait_for("1/2 free");
-    ui.wait_for("no slots yet");
+    ui.wait_for("no slots");
     // In a workstream, its repo's line is closed: just the line.
     ui.click_on("◆ Pooled", false);
     ui.wait_for("│Pooled");
