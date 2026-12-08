@@ -237,12 +237,11 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+// (A POSIX shell runs the stand-in commands.)
+#[cfg(all(test, unix))]
 mod run_command_tests {
     use super::run_command;
 
-    // (A POSIX shell runs the stand-in commands.)
-    #[cfg(unix)]
     #[test]
     fn an_update_command_runs_in_the_background_with_its_output_kept() {
         let dir = tempfile::tempdir().unwrap();
