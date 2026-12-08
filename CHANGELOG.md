@@ -5,6 +5,14 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
+### Fixed
+
+- **update** on a Homebrew or cargo install opened its command in a pane
+  where you were working (in a workstream, in its one tab, over its Claude).
+  It runs in the background now, like the other jobs, and velmux restarts
+  into the new version on its own; a failure says so, with the command's
+  output in `update.log` in velmux's state folder.
+
 ## [0.25.1] - 2026-12-08
 
 ### Fixed

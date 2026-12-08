@@ -112,6 +112,30 @@ impl Install {
     }
 }
 
+/// Run an install's update command (Homebrew, cargo) in the background,
+/// its output kept in `log`: nothing opens where you're working, and a
+/// failure says where to look.
+pub fn run_command(command: &str, log: &Path) -> Result<()> {
+    let out = if cfg!(windows) {
+        Command::new("cmd").args(["/C", command]).output()
+    } else {
+        let sh = velmux_pool::sys::posix_shell().unwrap_or_else(|| "sh".into());
+        Command::new(sh).args(["-c", command]).output()
+    }
+    .with_context(|| format!("running {command}"))?;
+    let mut text = out.stdout;
+    text.extend_from_slice(&out.stderr);
+    if let Some(dir) = log.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(log, &text);
+    if !out.status.success() {
+        let last = String::from_utf8_lossy(&text).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_string();
+        bail!("{last} (all of it: {})", log.display());
+    }
+    Ok(())
+}
+
 /// Download `latest` for this platform, check it against its published
 /// checksum, and swap it in for the binary at `path` (atomically, beside it).
 pub fn apply(latest: &Latest, path: &Path) -> Result<()> {
@@ -210,5 +234,22 @@ mod tests {
         assert_eq!(Install::of(Path::new("/Users/me/.cargo/bin/velmux")), Install::Cargo);
         assert_eq!(Install::of(Path::new("/Users/me/src/velmux/target/release/velmux")), Install::Dev);
         assert_eq!(Install::of(Path::new("/Users/me/.local/bin/velmux")), Install::Binary("/Users/me/.local/bin/velmux".into()));
+    }
+}
+
+// (A POSIX shell runs the stand-in commands.)
+#[cfg(all(test, unix))]
+mod run_command_tests {
+    use super::run_command;
+
+    #[test]
+    fn an_update_command_runs_in_the_background_with_its_output_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("update.log");
+        run_command("echo upgraded", &log).unwrap();
+        assert!(std::fs::read_to_string(&log).unwrap().contains("upgraded"));
+        let err = run_command("echo working; echo 'Error: no bottle' >&2; exit 1", &log).unwrap_err().to_string();
+        assert!(err.contains("Error: no bottle") && err.contains("update.log"), "{err}");
+        assert!(std::fs::read_to_string(&log).unwrap().contains("working"), "the whole output is kept");
     }
 }
