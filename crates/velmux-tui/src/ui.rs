@@ -410,13 +410,13 @@ fn draw_parked_workstream(app: &App, i: usize, y: u16, side: u16, buf: &mut Buff
     }
 }
 
-/// `n/m free`, coloured by how many are left: plenty green, getting low
-/// yellow, none (or nearly) red. `None` for a repo without a pool.
+/// `n/m free`, coloured by how many are left (see [`free_color`]); a repo
+/// without a pool yet (a claim makes one) says so.
 pub fn free_of(app: &App, project: usize) -> Option<(String, Color)> {
     let t = &app.theme;
     let total = app.projects[project].slots.len();
     if total == 0 {
-        return None;
+        return Some(("no slots yet".into(), t.dim));
     }
     let free = free_slots(app, project);
     Some((format!("{free}/{total} free"), free_color(t, free, total)))

@@ -2365,17 +2365,21 @@ fn the_pool_lists_repos_and_opens_one_with_its_slots() {
     let app = env.repo("app");
     assert!(env.velmux(&app, &["init"]).status.success());
     assert!(env.velmux(&app, &["claim", "feat/pooled", "--no-fetch", "--no-install"]).status.success());
+    // A repo never set up has no pool yet: it says so (a claim makes one).
+    drop(env.attach(&env.repo("plain")));
     let ui = env.attach(&app);
     // A line a repo: its free slots out of all of them.
     ui.wait_for("1/2 free");
+    ui.wait_for("no slots yet");
     // In a workstream, its repo's line is closed: just the line.
     ui.click_on("◆ Pooled", false);
     ui.wait_for("│Pooled");
     env.until("its checkout row hidden", || ui.find("⌂ base").is_none());
     // Clicked, it opens: its checkout and its claimed slots, each going
     // where it's held; and its page in the pane area.
-    let (_, y) = ui.find("POOL").unwrap();
-    click_at(&ui, 0, 3, y + 2);
+    // (app's line, by name: plain sorts first.)
+    let app_row = || ui.screen().lines().position(|l| l.starts_with(" app ")).unwrap() as u16;
+    click_at(&ui, 0, 3, app_row() + 1);
     ui.wait_for("⌂ base");
     ui.wait_for("1 feat/pooled → Pooled");
     ui.wait_for("click a row to go there");
@@ -2385,7 +2389,7 @@ fn the_pool_lists_repos_and_opens_one_with_its_slots() {
     click_at(&ui, 0, 40, py + 1);
     ui.wait_for("│Pooled");
     // …and so does the sidebar's.
-    click_at(&ui, 0, 3, y + 2);
+    click_at(&ui, 0, 3, app_row() + 1);
     ui.wait_for("click a row to go there");
     ui.click_on("1 feat/pooled", false);
     ui.wait_for("│Pooled");
