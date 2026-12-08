@@ -6,7 +6,7 @@ it). Repos are where slots come from; the workstream is what you work in.
 
 ```
 WORKSTREAMS                +
-  ◇ feat/saved-cards       ●
+  ◇ Saved cards checkout   ●
     ▣ feat/saved-cards
       @2 webapp · #142✓
     ▣ feat/saved-cards
@@ -32,8 +32,14 @@ notification) and its row shows **⏏ release**: a click hands it all back.
 ## How one starts
 
 - **A Claude in a repo's checkout claims a slot** (`velmux claim <branch>`):
-  the claim makes a workstream named after the branch, holding the slot, and
-  the Claude moves into it as its one Claude.
+  the claim makes a workstream holding the slot, and the Claude moves into it
+  as its one Claude.
+
+Workstreams have English names: the claiming Claude's own title for its
+conversation ("Saved cards checkout"), else one made from the branch
+(`feat/saved-cards` is "Saved cards"). **rename workstream** (its menu, or
+`<prefix> W`) renames it everywhere: in velmux, for its Claude, and for
+`velmux workstream`.
 - **You claim a slot** (`<prefix> n`, a repo's menu): a workstream of its own,
   with its Claude started.
 - **A scratch session** (`<prefix> S`, the `+` on the Scratch heading, or the
@@ -41,7 +47,7 @@ notification) and its row shows **⏏ release**: a click hands it all back.
   workstream with no slots yet, listed under **Scratch**. Its Claude talks,
   plans and explores, and claims the first slot (`velmux claim <branch> --repo
   <repo>`) as soon as the work belongs in a repo; the session then moves up
-  among the workstreams, as that change's.
+  among the workstreams, as that change's, and takes its name.
 - A slot claimed outside velmux (`velmux claim` in a plain terminal) gets a
   workstream of its own the next time velmux looks.
 

@@ -15,8 +15,8 @@ next straight away rather than waiting.
 
 Every Claude reads and plans in the checkout, which it can't edit (velmux keeps
 it clean), and **claims a slot** of its own when it's ready to change code. The
-claim makes a **workstream** named after the branch, holding that slot, and the
-Claude moves into it as its one Claude; the slot keeps its dependencies warm, so
+claim makes a **workstream** holding that slot, named in English after the
+conversation, and the Claude moves into it as its one Claude; the slot keeps its dependencies warm, so
 it's building and testing within seconds.
 Each slot gets its own `$PORT` (3020 for slot 2; more with
 [`[ports]`](configuration.md#ports)), so five slots can all run their dev

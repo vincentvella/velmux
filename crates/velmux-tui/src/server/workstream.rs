@@ -190,7 +190,7 @@ impl App {
         let mut id = name.clone();
         let mut n = 2;
         while self.projects[project].folders.iter().any(|f| f.id == id) {
-            id = format!("{name}-{n}");
+            id = format!("{name} {n}");
             n += 1;
         }
         // A random folder name: its conversation's transcripts are kept by
@@ -248,15 +248,17 @@ impl App {
 
     /// Every slot is in a workstream: one claimed on its own (by hand, by a
     /// Claude in a repo's checkout, or outside velmux) gets one of its own,
-    /// named after its branch, and the panes open in it move there.
-    pub(super) fn wrap_slot(&mut self, slot: &Loc) -> Option<Loc> {
+    /// called `name` (the claiming Claude's title for its conversation) or
+    /// after its branch, in English; the panes open in it move there.
+    pub(super) fn wrap_slot(&mut self, slot: &Loc, name: Option<String>) -> Option<Loc> {
         if let Some(ws) = self.workstream_of(slot) {
             return Some(ws);
         }
         let project = self.projects.get(slot.project)?;
         let base = project.base()?.to_path_buf();
         let id = slot.slot.clone()?;
-        let name = project.slots.iter().find(|s| s.id == id).and_then(|s| s.branch.clone()).unwrap_or_else(|| format!("{}-{id}", project.name()));
+        let branch = project.slots.iter().find(|s| s.id == id).and_then(|s| s.branch.clone());
+        let name = name.or_else(|| branch.as_deref().map(english_name)).unwrap_or_else(|| format!("{} {}", project.name(), id.replace('-', " ")));
         let ws = self.new_workstream(&name, None)?;
         if let Some(members) = self.folder_mut(&ws).and_then(|f| f.members.as_mut()) {
             members.push(session::Member { base, slot: id, sessions: Vec::new() });
@@ -274,11 +276,62 @@ impl App {
         Some(ws)
     }
 
+    /// Rename a workstream (its name is how velmux, its Claude and the CLI
+    /// know it): everything keyed by it follows. The new one, made unique.
+    pub(super) fn rename_workstream(&mut self, ws: &Loc, name: &str) -> Loc {
+        let name = name.trim();
+        if name.is_empty() || ws.slot.as_deref() == Some(name) {
+            return ws.clone();
+        }
+        let taken = |id: &str| self.projects[ws.project].folders.iter().any(|f| f.id == id);
+        let (mut id, mut n) = (name.to_string(), 2);
+        while taken(&id) {
+            id = format!("{name} {n}");
+            n += 1;
+        }
+        if let Some(f) = self.folder_mut(ws) {
+            f.id = id.clone();
+        }
+        let to = Loc { project: ws.project, slot: Some(id) };
+        if let Some(view) = self.views.remove(ws) {
+            self.views.insert(to.clone(), view);
+        }
+        for p in self.panes.iter_mut().filter(|p| &p.loc == ws) {
+            p.loc = to.clone();
+        }
+        for target in self.claim_into.values_mut().filter(|t| *t == ws) {
+            *target = to.clone();
+        }
+        if self.current.as_ref() == Some(ws) {
+            self.current = Some(to.clone());
+        }
+        self.link_workstream(&to);
+        self.name_conversations();
+        self.full_redraw = true;
+        self.save();
+        to
+    }
+
+    /// A scratch session (one velmux named) whose Claude just claimed its
+    /// first slot is that change's workstream now: it takes the change's name
+    /// (its Claude's title for the conversation, else the branch's).
+    pub(super) fn name_after_first_slot(&mut self, ws: &Loc) -> Loc {
+        let auto = ws.slot.as_deref().is_some_and(|n| n == "scratch" || n.strip_prefix("scratch ").is_some_and(|k| k.parse::<u32>().is_ok()));
+        let members = self.members(ws);
+        let branch = members.first().and_then(|m| self.projects[m.project].slots.iter().find(|s| Some(&s.id) == m.slot.as_ref())).and_then(|s| s.branch.clone());
+        // Its Claude's own title for the conversation, else the branch's name.
+        let title = self.workstream_agent(ws).and_then(|p| self.pane_title(p));
+        match title.or_else(|| branch.as_deref().map(english_name)) {
+            Some(name) if auto && members.len() == 1 => self.rename_workstream(ws, &name),
+            _ => ws.clone(),
+        }
+    }
+
     /// Take a slot out of its workstream into one of its own.
     pub(super) fn split_out(&mut self, slot: &Loc) {
         if self.workstream_of(slot).is_some_and(|ws| self.members(&ws).len() > 1) {
             self.remove_from_workstream(slot);
-            self.wrap_slot(slot);
+            self.wrap_slot(slot, None);
         } else {
             self.toast("it's the only slot in its workstream");
         }
@@ -368,9 +421,10 @@ impl App {
     /// workstream. Repos whose slots aren't known yet are left alone.
     pub(super) fn prune_workstreams(&mut self) {
         self.sweep_workstream_dirs();
-        // (A claim in flight wraps its own slot when it's done.)
-        let claiming = self.jobs.iter().any(|(k, _)| k.starts_with("claim "));
-        if !claiming {
+        // (A claim in flight wraps its own slot when it's done; a slot being
+        // released is still claimed until the release finishes.)
+        let busy = self.jobs.iter().any(|(k, _)| k.starts_with("claim ") || k.starts_with("release "));
+        if !busy {
             self.wrap_parked_branches();
             let loose: Vec<Loc> = self
                 .projects
@@ -381,12 +435,18 @@ impl App {
                 .filter(|l| self.workstream_of(l).is_none())
                 .collect();
             for slot in loose {
-                self.wrap_slot(&slot);
+                self.wrap_slot(&slot, None);
             }
         }
         self.prune_parked_workstreams();
         for ws in self.workstreams() {
             self.one_tab(&ws);
+            // Named after its branch (by an earlier velmux): an English name.
+            let members = self.members(&ws);
+            let branch = members.first().and_then(|m| self.projects[m.project].slots.iter().find(|s| Some(&s.id) == m.slot.as_ref())).and_then(|s| s.branch.clone());
+            if let Some(b) = branch.filter(|b| members.len() == 1 && ws.slot.as_deref() == Some(b.as_str()) && b.contains('/')) {
+                self.rename_workstream(&ws, &english_name(&b));
+            }
         }
         for ws in self.workstreams() {
             let before = self.folder(&ws).and_then(|f| f.members.clone()).unwrap_or_default();
@@ -574,7 +634,7 @@ impl App {
             let Some(base) = p.base() else { continue };
             for parked in p.parked.iter().filter(|w| !self.in_parked_workstream(i, &w.branch)) {
                 add.push(session::ParkedWorkstream {
-                    name: parked.branch.clone(),
+                    name: english_name(&parked.branch),
                     branches: vec![(base.to_path_buf(), parked.branch.clone())],
                     sessions: parked.sessions.clone(),
                     parked_at: parked.parked_at,
@@ -766,4 +826,33 @@ fn drop_workstream_dir(dir: &Path) {
         }
     }
     let _ = std::fs::remove_dir(dir); // only if it's empty
+}
+
+/// A workstream's name from its branch, in English: `feat/saved-cards` is
+/// "Saved cards" (the kind of change before a `/` dropped, words split on
+/// `-`, `_` and `.`, the first capitalised).
+pub(super) fn english_name(branch: &str) -> String {
+    let last = branch.rsplit('/').find(|s| !s.is_empty()).unwrap_or(branch);
+    let words: Vec<&str> = last.split(['-', '_', '.']).filter(|w| !w.is_empty()).collect();
+    let text = words.join(" ");
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => branch.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::english_name;
+
+    #[test]
+    fn branches_become_english_names() {
+        assert_eq!(english_name("feat/saved-cards"), "Saved cards");
+        assert_eq!(english_name("fix/vocal-level"), "Vocal level");
+        assert_eq!(english_name("vince/feat/phase_7o"), "Phase 7o");
+        assert_eq!(english_name("checkout"), "Checkout");
+        assert_eq!(english_name("feat/"), "Feat");
+        assert_eq!(english_name("--"), "--");
+    }
 }

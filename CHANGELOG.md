@@ -9,10 +9,14 @@ What changed in each release of velmux. Each version links to its release
 
 - **Workstreams are how you work.** Every piece of work is a workstream: one
   Claude, one tab, and slots from any repos. A Claude claiming a slot from a
-  repo's checkout makes a workstream (named after the branch) and moves into it
-  as its Claude; a slot you claim yourself gets one too, with its Claude
+  repo's checkout makes a workstream and moves into it as its Claude; a slot you claim yourself gets one too, with its Claude
   started; a slot claimed outside velmux is wrapped in one. The sidebar lists
   workstreams (slots only show under theirs) and each repo as its checkout.
+- Workstreams have English names: the claiming Claude's title for its
+  conversation, else one made from the branch (`feat/saved-cards` is "Saved
+  cards"). A scratch session takes one when it claims its first slot, and
+  renaming a workstream renames it everywhere (`velmux workstream` finds the
+  one you're in by its folder).
 - A workstream has one tab: shells and editors open as splits in it, and
   **shell here** on a slot opens one working in that slot, with its `$PORT`.
   Checkouts keep their tabs.

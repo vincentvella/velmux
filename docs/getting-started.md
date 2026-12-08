@@ -103,8 +103,8 @@ next.
    Claude reads, explores and plans in your checkout without touching it.
 2. **Claude claims a slot** when it's ready to change code: it runs
    `velmux claim feat/short-name`, gets a warm worktree on that branch, and the
-   claim makes a **workstream** (named after the branch) that the conversation
-   moves into, with the slot under it in the sidebar.
+   claim makes a **workstream** (named after the conversation) that it moves
+   into, with the slot under it in the sidebar.
 3. **It works there**: builds, tests and commits in the slot, with its own
    `$PORT` for dev servers. You see its state in the sidebar and get a
    notification when it needs you or finishes.

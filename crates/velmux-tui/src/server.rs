@@ -1048,6 +1048,7 @@ impl App {
                         let ws = self.claim_into.remove(&job).unwrap();
                         let loc = Loc { project, slot: Some(slot.id.clone()) };
                         self.add_to_workstream(&ws, &loc);
+                        let ws = self.name_after_first_slot(&ws);
                         // A parked branch coming back: its conversations too.
                         if !resume.is_empty() {
                             self.resume_sessions(loc.clone(), &resume);
@@ -1059,7 +1060,7 @@ impl App {
                         let loc = Loc { project, slot: Some(slot.id.clone()) };
                         let branch = slot.branch.clone().unwrap_or_default();
                         self.say(format!("resumed {branch} in {}", slot.id));
-                        if let Some(ws) = self.wrap_slot(&loc) {
+                        if let Some(ws) = self.wrap_slot(&loc, None) {
                             self.go_to(ws.clone());
                             self.resume_sessions(ws, &resume);
                         }
@@ -1068,7 +1069,7 @@ impl App {
                         // Claimed by hand: a workstream of its own, with its Claude.
                         let loc = Loc { project, slot: Some(slot.id.clone()) };
                         self.say(format!("claimed {}", slot.id));
-                        if let Some(ws) = self.wrap_slot(&loc) {
+                        if let Some(ws) = self.wrap_slot(&loc, None) {
                             self.go_to(ws.clone());
                             self.open_workstream_agent(ws, LaunchOpts::default());
                         }
@@ -1078,6 +1079,7 @@ impl App {
                         let ws = self.claim_into.remove(&job).unwrap();
                         let loc = Loc { project, slot: Some(slot.id.clone()) };
                         self.add_to_workstream(&ws, &loc);
+                        let ws = self.name_after_first_slot(&ws);
                         let branch = slot.branch.clone().map(|b| format!(" on {b}")).unwrap_or_default();
                         let name = ws.slot.clone().unwrap_or_default();
                         self.say(format!("claimed {}{branch} into {name}", slot.id));
@@ -1087,7 +1089,8 @@ impl App {
                         // A pane's own claim (a Claude in a checkout): the slot
                         // becomes a workstream, and the pane its Claude.
                         let loc = Loc { project, slot: Some(slot.id.clone()) };
-                        self.wrap_slot(&loc);
+                        let title = self.pane_title(pane);
+                        self.wrap_slot(&loc, title);
                         self.relocate(pane, loc);
                         if rehome {
                             if let Some(p) = self.panes.iter_mut().find(|p| p.id == pane) {
@@ -2283,7 +2286,12 @@ impl App {
                     self.relayout();
                 }
                 PromptFor::RenameLocation => {
-                    if let Some(view) = self.current_loc().and_then(|l| self.views.get_mut(&l)) {
+                    // A workstream's name is the workstream's, not a label.
+                    if let Some(ws) = self.current_loc().filter(|l| self.is_workstream(l)) {
+                        if !answer.is_empty() {
+                            self.rename_workstream(&ws, &answer);
+                        }
+                    } else if let Some(view) = self.current_loc().and_then(|l| self.views.get_mut(&l)) {
                         view.name = (!answer.is_empty()).then_some(answer);
                     }
                     self.name_conversations();
