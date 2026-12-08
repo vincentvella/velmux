@@ -295,6 +295,8 @@ fn parked_work_resumes_a_closed_claude_from_its_transcript() {
     ui.line("release");
     ui.wait_for("◌ Gone");
     ui.exit_claude();
+    // (Once velmux has seen it go: until then it's still the live conversation.)
+    env.until("the Claude to be gone", || env.json(&repo, &["panes", "--json"]).as_array().unwrap().iter().all(|p| p["agent"].is_null()));
 
     ui.click_on("◌ Gone", false);
     ui.wait_for("resume workstream");
