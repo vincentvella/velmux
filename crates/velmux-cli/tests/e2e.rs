@@ -2113,8 +2113,8 @@ fn the_sidebar_reorders_repos_by_drag_and_lists_agents() {
     drop(env.attach(&api));
     let ui = env.attach(&app);
     ui.wait_for(" api");
-    // A repo's row: its name alone in the sidebar's columns.
-    let row = |name: &str| ui.screen().lines().position(|l| l.chars().take(31).collect::<String>().trim_end() == format!(" {name}")).unwrap_or(usize::MAX);
+    // A repo's row: its name (its free slots, or "no slots yet", sit at the right).
+    let row = |name: &str| ui.screen().lines().position(|l| l.chars().take(12).collect::<String>().trim_end() == format!(" {name}")).unwrap_or(usize::MAX);
     let (first, second) = if row("app") < row("api") { ("app", "api") } else { ("api", "app") };
     // Drag the second repo above the first.
     let (x, from) = (3u16, row(second) as u16 + 1);
