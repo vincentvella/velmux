@@ -38,6 +38,8 @@ pub enum ClientMsg {
     MoveTo { pane: u64, repo: String },
     /// One-shot: rename a workstream (`velmux workstream --rename`).
     RenameWorkstream { from: String, to: String },
+    /// One-shot: remove an empty workstream (`velmux workstream --remove`).
+    RemoveWorkstream { name: String },
 }
 
 pub enum ServerMsg {
@@ -117,6 +119,7 @@ impl ClientMsg {
                 write_frame(w, 14, &p)
             }
             ClientMsg::RenameWorkstream { from, to } => write_frame(w, 15, serde_json::json!({ "from": from, "to": to }).to_string().as_bytes()),
+            ClientMsg::RemoveWorkstream { name } => write_frame(w, 16, name.as_bytes()),
             ClientMsg::ImportHerdr { path, with_latest_claude } => {
                 let mut p = vec![*with_latest_claude as u8];
                 p.extend_from_slice(path.as_os_str().as_encoded_bytes());
@@ -160,6 +163,7 @@ impl ClientMsg {
                 let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
                 Ok(ClientMsg::RenameWorkstream { from: text("from"), to: text("to") })
             }
+            16 => Ok(ClientMsg::RemoveWorkstream { name: String::from_utf8_lossy(&p).into_owned() }),
             11 if p.len() > 8 => {
                 let v: serde_json::Value = serde_json::from_slice(&p[8..]).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                 let text = |k: &str| v[k].as_str().map(String::from);
@@ -231,6 +235,12 @@ mod tests {
         ClientMsg::RenameWorkstream { from: "feat/x".into(), to: "Saved cards".into() }.write(&mut buf).unwrap();
         match ClientMsg::read(&mut buf.as_slice()).unwrap() {
             ClientMsg::RenameWorkstream { from, to } => assert_eq!((from.as_str(), to.as_str()), ("feat/x", "Saved cards")),
+            _ => panic!("read back as another message"),
+        }
+        let mut buf = Vec::new();
+        ClientMsg::RemoveWorkstream { name: "Last slot release".into() }.write(&mut buf).unwrap();
+        match ClientMsg::read(&mut buf.as_slice()).unwrap() {
+            ClientMsg::RemoveWorkstream { name } => assert_eq!(name, "Last slot release"),
             _ => panic!("read back as another message"),
         }
     }

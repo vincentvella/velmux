@@ -5,6 +5,12 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
+### Added
+
+- `velmux workstream "<name>" --remove` (or inside one, without the name)
+  removes an empty workstream. One still holding slots, or with panes open
+  (its Claude), is refused with what to do first.
+
 ## [0.24.0] - 2026-12-08
 
 ### Changed
