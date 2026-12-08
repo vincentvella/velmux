@@ -140,6 +140,15 @@ pub fn rename_workstream(from: String, to: String) -> anyhow::Result<String> {
     }
 }
 
+/// `velmux workstream --remove`: remove workstream `name` (an empty one).
+pub fn remove_workstream(name: String) -> anyhow::Result<String> {
+    let reply = client::request(proto::ClientMsg::RemoveWorkstream { name })?;
+    match reply.strip_prefix("error: ") {
+        Some(e) => anyhow::bail!("{e}"),
+        None => Ok(reply),
+    }
+}
+
 /// `velmux restart`: re-exec the running server (picking up a rebuilt binary)
 /// without stopping any pane.
 pub fn restart_server() -> anyhow::Result<()> {

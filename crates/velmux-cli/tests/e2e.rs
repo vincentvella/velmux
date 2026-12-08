@@ -2397,3 +2397,36 @@ fn the_pool_lists_repos_and_opens_one_with_its_slots() {
     assert!(env.velmux(&app, &["claim", "feat/more", "--no-fetch", "--no-install"]).status.success());
     ui.wait_for("0/2 free");
 }
+
+#[test]
+fn an_empty_workstream_is_removed_from_the_command_line() {
+    let env = Env::new();
+    let app = env.repo("app");
+    assert!(env.velmux(&app, &["init"]).status.success());
+    assert!(env.velmux(&app, &["claim", "feat/held", "--no-fetch", "--no-install"]).status.success());
+    let ui = env.attach(&app);
+    ui.wait_for("◆ Held");
+    let remove = |name: &str| env.velmux(&app, &["workstream", name, "--remove"]);
+    let said = |o: &std::process::Output| format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    // One holding a slot: release it first.
+    let held = remove("Held");
+    assert!(!held.status.success() && said(&held).contains("holds 1 slot"), "{}", said(&held));
+    // One with its Claude open: close it first.
+    let (_, y) = ui.find("WORKSTREAMS").unwrap();
+    let plus = ui.screen().lines().nth(y as usize).unwrap().chars().take(32).collect::<String>().rfind('+').unwrap();
+    ui.send(format!("\x1b[<0;{};{}M\x1b[<0;{};{}m", plus + 1, y + 1, plus + 1, y + 1).as_bytes());
+    ui.wait_for("name for the workstream");
+    ui.line("Spare");
+    ui.claude_id();
+    let busy = remove("Spare");
+    assert!(!busy.status.success() && said(&busy).contains("pane(s) open"), "{}", said(&busy));
+    let pane = env.json(&app, &["panes", "--json"]).as_array().unwrap().iter().find(|p| p["workstream"] == "Spare").unwrap()["pane"].as_u64().unwrap();
+    assert!(env.velmux(&app, &["close-pane", &pane.to_string()]).status.success());
+    env.until("its Claude closed", || env.json(&app, &["panes", "--json"]).as_array().unwrap().is_empty());
+    // Empty: removed.
+    let done = remove("Spare");
+    assert!(done.status.success() && said(&done).contains("removed Spare"), "{}", said(&done));
+    ui.wait_gone_text("◆ Spare");
+    let none = remove("Spare");
+    assert!(!none.status.success() && said(&none).contains("no workstream \"Spare\""));
+}

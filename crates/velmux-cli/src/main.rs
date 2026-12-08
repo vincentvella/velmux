@@ -54,8 +54,12 @@ enum Cmd {
         #[arg(long)]
         json: bool,
         /// Rename it (the one you're in, or `name`) to this.
-        #[arg(long, value_name = "NEW_NAME")]
+        #[arg(long, value_name = "NEW_NAME", conflicts_with = "remove")]
         rename: Option<String>,
+        /// Remove it (the one you're in, or `name`): only an empty one, with
+        /// no slots and nothing open in it.
+        #[arg(long)]
+        remove: bool,
     },
     /// Park a slot's work (stash if dirty) and return it to the pool clean.
     Release {
@@ -251,7 +255,7 @@ fn run() -> Result<()> {
         }
         Some(Cmd::Claim { workstream: Some(_), .. }) => bail!("--workstream works inside velmux (a pane), where workstreams live"),
         Some(Cmd::Claim { rehome: true, .. }) => bail!("--rehome works inside velmux (a pane), which is what it moves"),
-        Some(Cmd::Workstream { name, json, rename }) => return workstream(name, json, rename),
+        Some(Cmd::Workstream { name, json, rename, remove }) => return workstream(name, json, rename, remove),
         Some(cmd) => cmd,
     };
     let pool = Pool::discover(Env::from_process()?, &cwd)?;
@@ -693,7 +697,7 @@ fn print_parked(parked: &[ParkedView]) {
 }
 
 /// `velmux workstream [name] [--json]`.
-fn workstream(name: Option<String>, json: bool, rename: Option<String>) -> Result<()> {
+fn workstream(name: Option<String>, json: bool, rename: Option<String>, remove: bool) -> Result<()> {
     let all = velmux_tui::workstreams()?;
     // The one you're in: by where you are (its folder or one of its slots; a
     // workstream can be renamed since this shell started), else by name.
@@ -701,6 +705,11 @@ fn workstream(name: Option<String>, json: bool, rename: Option<String>) -> Resul
     let inside = |p: &Path| cwd.as_ref().zip(p.canonical().ok()).is_some_and(|(c, p)| c.starts_with(p));
     let here = all.iter().find(|w| inside(&w.folder) || w.slots.iter().any(|s| inside(&s.slot.path))).map(|w| w.name.clone());
     let wanted = name.or(here).or_else(|| std::env::var("VELMUX_WORKSTREAM").ok().filter(|n| !n.is_empty()));
+    if remove {
+        let Some(name) = wanted else { bail!("which workstream? run it inside one, or name it: velmux workstream <name> --remove") };
+        println!("{}", velmux_tui::remove_workstream(name)?);
+        return Ok(());
+    }
     if let Some(to) = rename {
         let Some(from) = wanted else { bail!("which workstream? run it inside one, or name it: velmux workstream <name> --rename <new name>") };
         if !all.iter().any(|w| w.name == from) {

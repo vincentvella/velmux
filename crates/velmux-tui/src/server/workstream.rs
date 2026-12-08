@@ -551,6 +551,26 @@ impl App {
         self.say(format!("released {n} slot(s) and removed {}", ws.slot.unwrap_or_default()));
     }
 
+    /// `velmux workstream --remove`: remove workstream `name`, when it's
+    /// empty: no slots (release it first) and nothing open in it (closing its
+    /// Claude is for you to do, not a command line). Its parked branches, if
+    /// any, become a parked workstream of their own.
+    pub(super) fn remove_workstream_for(&mut self, name: &str) -> String {
+        let Some(ws) = self.workstreams().into_iter().find(|w| w.slot.as_deref() == Some(name)) else {
+            return format!("error: no workstream {name:?}");
+        };
+        let slots = self.members(&ws).len();
+        if slots > 0 {
+            return format!("error: {name} holds {slots} slot(s): release it first (its menu, or `velmux release` from its Claude)");
+        }
+        let panes = self.panes.iter().filter(|p| p.loc == ws).count();
+        if panes > 0 {
+            return format!("error: {name} has {panes} pane(s) open (its Claude?): close them first, or remove it from its menu");
+        }
+        self.remove_workstream(ws);
+        format!("removed {name}")
+    }
+
     /// Remove a workstream: its panes close, its slots go back to their repos,
     /// its folder's links go (and the folder, if that leaves it empty).
     pub(super) fn remove_workstream(&mut self, ws: Loc) {

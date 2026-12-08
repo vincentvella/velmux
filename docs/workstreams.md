@@ -44,7 +44,9 @@ conversation ("Saved cards checkout"), else one made from the branch
 (`feat/saved-cards` is "Saved cards"). **rename workstream** (its menu, or
 `<prefix> W`), or `velmux workstream --rename "<new name>"` (inside it, or
 `velmux workstream "<name>" --rename …` from anywhere), renames it everywhere:
-in velmux, for its Claude, and for `velmux workstream`.
+in velmux, for its Claude, and for `velmux workstream`. `velmux workstream
+"<name>" --remove` removes one that's empty (no slots, nothing open in it);
+for anything else, release it or close what's open first.
 - **You claim a slot** (`<prefix> n`, a repo's menu): a workstream of its own,
   with its Claude started.
 - **A scratch session** (`<prefix> S`, or the `+` on the Scratch heading),

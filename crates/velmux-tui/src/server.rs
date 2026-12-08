@@ -545,7 +545,8 @@ pub fn serve() -> Result<()> {
                     | ClientMsg::Panes
                     | ClientMsg::ClosePane { .. }
                     | ClientMsg::MoveTo { .. }
-                    | ClientMsg::RenameWorkstream { .. } => Event::Control(stream, first),
+                    | ClientMsg::RenameWorkstream { .. }
+                    | ClientMsg::RemoveWorkstream { .. } => Event::Control(stream, first),
                     _ => Event::Client(stream, first),
                 };
                 let _ = tx.send(ev);
@@ -1006,6 +1007,7 @@ impl App {
                         }
                         None => format!("error: no workstream {from:?}"),
                     },
+                    ClientMsg::RemoveWorkstream { name } => self.remove_workstream_for(&name),
                     ClientMsg::ReportSession { pane, session } => match self.panes.iter_mut().find(|p| p.id == pane) {
                         Some(p) => {
                             p.session = Some(session);
@@ -1323,7 +1325,7 @@ impl App {
             ClientMsg::Resize { cols, rows } => self.resize(cols, rows),
             ClientMsg::Input(bytes) => self.input(&bytes),
             // Only valid as the first message of a control connection.
-            ClientMsg::ImportHerdr { .. } | ClientMsg::Restart | ClientMsg::Stop | ClientMsg::Debug | ClientMsg::ClaimFor { .. } | ClientMsg::ReleaseFor { .. } | ClientMsg::ReportSession { .. } | ClientMsg::ClaimInto { .. } | ClientMsg::Panes | ClientMsg::ClosePane { .. } | ClientMsg::MoveTo { .. } | ClientMsg::RenameWorkstream { .. } => {}
+            ClientMsg::ImportHerdr { .. } | ClientMsg::Restart | ClientMsg::Stop | ClientMsg::Debug | ClientMsg::ClaimFor { .. } | ClientMsg::ReleaseFor { .. } | ClientMsg::ReportSession { .. } | ClientMsg::ClaimInto { .. } | ClientMsg::Panes | ClientMsg::ClosePane { .. } | ClientMsg::MoveTo { .. } | ClientMsg::RenameWorkstream { .. } | ClientMsg::RemoveWorkstream { .. } => {}
         }
     }
 
