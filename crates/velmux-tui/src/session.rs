@@ -52,6 +52,12 @@ pub struct SavedFolder {
     /// A workstream's slots (`None`: a scratch session).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub members: Option<Vec<Member>>,
+    /// A workstream that's still a scratch session (not promoted yet).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scratch: bool,
+    /// A workstream's branches released from it, parked: (repo checkout, branch).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parked: Vec<(PathBuf, String)>,
 }
 
 /// A slot in a workstream: its repo's checkout and the slot's id.

@@ -50,6 +50,8 @@ pub enum Action {
     /// A parked workstream (N in `App::parked_workstreams`): bring it back, or forget it.
     ResumeParkedWorkstream(u8),
     ForgetParkedWorkstream(u8),
+    /// Make a scratch session (a workstream not promoted yet) a workstream.
+    Promote,
     SplitAgent(u8),
     /// Update velmux (checking first if no update is known).
     Update,

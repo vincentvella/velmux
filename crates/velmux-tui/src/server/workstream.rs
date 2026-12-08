@@ -200,7 +200,7 @@ impl App {
             self.say(format!("can't make {}: {e}", dir.display()));
             return None;
         }
-        self.projects[project].folders.push(Folder { id: id.clone(), path: dir, members: Some(Vec::new()) });
+        self.projects[project].folders.push(Folder { id: id.clone(), path: dir, members: Some(Vec::new()), scratch: false, parked: Vec::new() });
         self.save();
         Some(Loc { project, slot: Some(id) })
     }
@@ -231,8 +231,12 @@ impl App {
             sessions.extend(pane.session.clone());
             pane.kill();
         }
-        if let Some(members) = self.folder_mut(ws).and_then(|f| f.members.as_mut()) {
-            members.push(session::Member { base, slot: id, sessions });
+        if let Some(f) = self.folder_mut(ws) {
+            if let Some(members) = f.members.as_mut() {
+                members.push(session::Member { base, slot: id, sessions });
+            }
+            // A scratch session given a slot is a workstream now, for good.
+            f.scratch = false;
         }
         self.link_workstream(ws);
         if let Some(old) = emptied {
@@ -293,7 +297,8 @@ impl App {
             f.id = id.clone();
         }
         let to = Loc { project: ws.project, slot: Some(id) };
-        if let Some(view) = self.views.remove(ws) {
+        if let Some(mut view) = self.views.remove(ws) {
+            view.name = None; // (a label would hide the new name)
             self.views.insert(to.clone(), view);
         }
         for p in self.panes.iter_mut().filter(|p| &p.loc == ws) {
@@ -316,7 +321,7 @@ impl App {
     /// first slot is that change's workstream now: it takes the change's name
     /// (its Claude's title for the conversation, else the branch's).
     pub(super) fn name_after_first_slot(&mut self, ws: &Loc) -> Loc {
-        let auto = ws.slot.as_deref().is_some_and(|n| n == "scratch" || n.strip_prefix("scratch ").is_some_and(|k| k.parse::<u32>().is_ok()));
+        let auto = ws.slot.as_deref().is_some_and(auto_scratch_name);
         let members = self.members(ws);
         let branch = members.first().and_then(|m| self.projects[m.project].slots.iter().find(|s| Some(&s.id) == m.slot.as_ref())).and_then(|s| s.branch.clone());
         // Its Claude's own title for the conversation, else the branch's name.
@@ -421,6 +426,51 @@ impl App {
     /// workstream. Repos whose slots aren't known yet are left alone.
     pub(super) fn prune_workstreams(&mut self) {
         self.sweep_workstream_dirs();
+        // Slots released (or gone) leave their workstream; first, so a
+        // workstream released this way keeps its parked branch as its own.
+        for ws in self.workstreams() {
+            let before = self.folder(&ws).and_then(|f| f.members.clone()).unwrap_or_default();
+            let keep: Vec<session::Member> = before
+                .iter()
+                .filter(|m| {
+                    let Some(project) = self.projects.iter().find(|p| !p.removed && p.base() == Some(m.base.as_path())) else { return true };
+                    if project.slots.is_empty() {
+                        return true;
+                    }
+                    project.slots.iter().any(|s| s.id == m.slot && s.status == Status::InUse)
+                })
+                .cloned()
+                .collect();
+            if keep.len() != before.len() {
+                // A slot released from it parks its branch with it (to resume
+                // back into it); the workstream stays, slots or not.
+                let parked: Vec<(PathBuf, String)> = before
+                    .iter()
+                    .filter(|m| !keep.contains(m))
+                    .filter_map(|m| {
+                        let project = self.projects.iter().find(|p| !p.removed && p.base() == Some(m.base.as_path()))?;
+                        // (Parked just now, by this release: not an older branch from that slot.)
+                        let recent = |w: &&velmux_pool::ParkedView| velmux_pool::state::now().saturating_sub(w.parked_at) < 300;
+                        let w = project.parked.iter().filter(|w| w.slot == m.slot).filter(recent).max_by_key(|w| w.parked_at)?;
+                        Some((m.base.clone(), w.branch.clone()))
+                    })
+                    .collect();
+                if let Some(f) = self.folder_mut(&ws) {
+                    f.members = Some(keep);
+                    for p in parked {
+                        if !f.parked.contains(&p) {
+                            f.parked.push(p);
+                        }
+                    }
+                }
+                self.link_workstream(&ws);
+                self.save();
+            } else {
+                // Slot paths may have changed (or the folder been cleared): keep links right.
+                self.link_workstream(&ws);
+            }
+        }        self.prune_owned_parked();
+        // Every slot and parked branch belongs to a workstream.
         // (A claim in flight wraps its own slot when it's done; a slot being
         // released is still claimed until the release finishes.)
         let busy = self.jobs.iter().any(|(k, _)| k.starts_with("claim ") || k.starts_with("release "));
@@ -448,35 +498,6 @@ impl App {
                 self.rename_workstream(&ws, &english_name(&b));
             }
         }
-        for ws in self.workstreams() {
-            let before = self.folder(&ws).and_then(|f| f.members.clone()).unwrap_or_default();
-            let keep: Vec<session::Member> = before
-                .iter()
-                .filter(|m| {
-                    let Some(project) = self.projects.iter().find(|p| !p.removed && p.base() == Some(m.base.as_path())) else { return true };
-                    if project.slots.is_empty() {
-                        return true;
-                    }
-                    project.slots.iter().any(|s| s.id == m.slot && s.status == Status::InUse)
-                })
-                .cloned()
-                .collect();
-            if keep.len() != before.len() {
-                let emptied = keep.is_empty();
-                if let Some(f) = self.folder_mut(&ws) {
-                    f.members = Some(keep);
-                }
-                self.link_workstream(&ws);
-                // Its last slot released on its own, with nothing open in it: done.
-                if emptied && !self.panes.iter().any(|p| p.loc == ws) {
-                    self.remove_workstream(ws);
-                }
-                self.save();
-            } else {
-                // Slot paths may have changed (or the folder been cleared): keep links right.
-                self.link_workstream(&ws);
-            }
-        }
     }
 
     /// Hand back every slot in a workstream (parking unfinished work as a
@@ -497,6 +518,9 @@ impl App {
             })
             .collect();
         let sessions: Vec<String> = self.panes.iter().filter(|p| p.loc == ws).filter_map(|p| p.session.clone()).collect();
+        // Its own parked branches go with it, to come back with it.
+        let mut branches = branches;
+        branches.extend(self.folder(&ws).map(|f| f.parked.clone()).unwrap_or_default());
         if !branches.is_empty() {
             let name = ws.slot.clone().unwrap_or_default();
             let path = self.folder(&ws).map(|f| f.path.clone());
@@ -626,13 +650,64 @@ impl App {
         Some(self.projects.len() - 1)
     }
 
-    /// A parked branch is always part of a parked workstream: one parked on
-    /// its own (a slot released alone, or outside velmux) gets one of its own.
+    /// An open workstream's parked branches that aren't parked any more
+    /// (resumed, discarded, merged) leave it. (An earlier velmux parked a
+    /// workstream's branch as a parked workstream of the same name: it joins it.)
+    fn prune_owned_parked(&mut self) {
+        let open: Vec<(String, Loc)> = self.workstreams().into_iter().filter_map(|w| Some((w.slot.clone()?, w))).collect();
+        let mut adopted = Vec::new();
+        for (k, pw) in self.parked_workstreams.iter().enumerate() {
+            if let (None, Some((_, ws))) = (&pw.path, open.iter().find(|(name, _)| *name == pw.name)) {
+                adopted.push((k, ws.clone(), pw.branches.clone()));
+            }
+        }
+        for (k, ws, branches) in adopted.into_iter().rev() {
+            self.parked_workstreams.remove(k);
+            if let Some(f) = self.folder_mut(&ws) {
+                for b in branches {
+                    if !f.parked.contains(&b) {
+                        f.parked.push(b);
+                    }
+                }
+            }
+        }
+        let still = |app: &App, (base, branch): &(PathBuf, String)| {
+            match app.projects.iter().find(|p| !p.removed && p.base() == Some(base.as_path())) {
+                Some(p) if !p.slots.is_empty() => p.parked.iter().any(|w| &w.branch == branch),
+                _ => true, // not loaded yet: leave it
+            }
+        };
+        for (_, ws) in open {
+            let Some(parked) = self.folder(&ws).map(|f| f.parked.clone()) else { continue };
+            let keep: Vec<(PathBuf, String)> = parked.iter().filter(|p| still(self, p)).cloned().collect();
+            if keep.len() != parked.len() {
+                if let Some(f) = self.folder_mut(&ws) {
+                    f.parked = keep;
+                }
+                self.full_redraw = true;
+                self.save();
+            }
+        }
+    }
+
+    /// The open workstream a parked branch belongs to, if any.
+    pub(super) fn owner_of(&self, project: usize, branch: &str) -> Option<Loc> {
+        let base = self.projects.get(project)?.base()?;
+        self.workstreams().into_iter().find(|ws| self.folder(ws).is_some_and(|f| f.parked.iter().any(|(b, br)| b == base && br == branch)))
+    }
+
+    /// A workstream that's still a scratch session (not promoted yet).
+    pub fn is_scratch(&self, ws: &Loc) -> bool {
+        self.folder(ws).is_some_and(|f| f.members.is_some() && f.scratch)
+    }
+
+    /// A parked branch is always part of a workstream: one parked on its own
+    /// (outside velmux, or by an earlier velmux) gets a parked one of its own.
     fn wrap_parked_branches(&mut self) {
         let mut add = Vec::new();
         for (i, p) in self.projects.iter().enumerate().filter(|(_, p)| !p.removed && !p.is_unclassified() && !p.slots.is_empty()) {
             let Some(base) = p.base() else { continue };
-            for parked in p.parked.iter().filter(|w| !self.in_parked_workstream(i, &w.branch)) {
+            for parked in p.parked.iter().filter(|w| !self.in_parked_workstream(i, &w.branch) && self.owner_of(i, &w.branch).is_none()) {
                 add.push(session::ParkedWorkstream {
                     name: english_name(&parked.branch),
                     branches: vec![(base.to_path_buf(), parked.branch.clone())],
@@ -826,6 +901,11 @@ fn drop_workstream_dir(dir: &Path) {
         }
     }
     let _ = std::fs::remove_dir(dir); // only if it's empty
+}
+
+/// A name velmux gives a scratch session: `scratch`, `scratch 2`, …
+pub(super) fn auto_scratch_name(name: &str) -> bool {
+    name == "scratch" || name.strip_prefix("scratch ").is_some_and(|k| k.parse::<u32>().is_ok())
 }
 
 /// A workstream's name from its branch, in English: `feat/saved-cards` is

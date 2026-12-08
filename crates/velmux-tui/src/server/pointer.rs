@@ -64,6 +64,13 @@ impl App {
             return;
         }
         if ev.x < side {
+            // The wheel scrolls it (when it's longer than the screen).
+            if let Some(step) = ev.wheel() {
+                let (start, max) = ui::sidebar_window(self, rows);
+                self.sidebar_scroll = Some((start as isize + step * 3).clamp(0, max as isize) as usize);
+                self.full_redraw = true;
+                return;
+            }
             if ev.is_press() && ev.is_right() {
                 return self.open_context_menu(ev.x, ev.y);
             }
@@ -90,6 +97,16 @@ impl App {
                     Some(ui::TabHit::Tab(i)) => self.goto_tab(i),
                     Some(ui::TabHit::New) => self.new_tab(),
                     None => {}
+                }
+            }
+            return;
+        }
+        // A repo's page: its checkout and slots are clickable (each goes there).
+        if let Some(p) = self.overview {
+            if ev.is_press() && ev.is_left() {
+                let body = ui::pane_area(cols, rows, self.sidebar_hidden, self.sidebar_cols);
+                if let Some(loc) = ui::overview_hit(self, p, body, ev.x, ev.y) {
+                    self.go_to(loc);
                 }
             }
             return;
@@ -416,7 +433,7 @@ impl App {
         let target = match row {
             ui::Row::Location(l) if self.is_workstream(&l) => Some(l),
             ui::Row::Location(l) | ui::Row::Detail(l) if self.workstream_of(&l).is_some() => self.workstream_of(&l),
-            ui::Row::Project(_) | ui::Row::Heading("REPOS") => None,
+            ui::Row::Project(_) | ui::Row::PoolSlot(..) | ui::Row::Heading("POOL") => None,
             ui::Row::Location(l) | ui::Row::Detail(l) if !self.projects[l.project].is_unclassified() => None,
             _ => return None,
         };
@@ -486,9 +503,10 @@ impl App {
                 return self.run(if x < side / 2 { Action::NewSpace } else { Action::Menu });
             }
             // A click on parked work offers resume / discard.
-            ui::Row::ParkedWorkstream(_) => return self.open_context_menu(x, y),
+            ui::Row::ParkedWorkstream(_) | ui::Row::OwnedParked(..) => return self.open_context_menu(x, y),
             ui::Row::ViewTabs => {
                 self.sidebar_view = if x <= ui::VIEW_SPLIT_X { ui::SidebarView::Spaces } else { ui::SidebarView::Agents };
+                self.sidebar_scroll = None;
                 self.full_redraw = true;
                 return;
             }
@@ -527,13 +545,15 @@ impl App {
                 return;
             }
             ui::Row::Heading(_) | ui::Row::AgentGroup(_) | ui::Row::Divider | ui::Row::Blank => return,
-            ui::Row::TopBar | ui::Row::ViewTabs | ui::Row::Agent { .. } | ui::Row::ParkedWorkstream(_) => unreachable!("handled above"),
+            ui::Row::TopBar | ui::Row::ViewTabs | ui::Row::Agent { .. } | ui::Row::ParkedWorkstream(_) | ui::Row::OwnedParked(..) => unreachable!("handled above"),
             ui::Row::Location(loc) | ui::Row::Detail(loc) => loc,
+            // A claimed slot in the pool: its workstream.
+            ui::Row::PoolSlot(p, id) => Loc { project: p, slot: Some(id) },
+            // A repo in the pool: it opens (its checkout and slots), with its page.
+            ui::Row::Project(p) if !self.projects[p].is_unclassified() => return self.open_repo(p),
             ui::Row::Project(p) => {
-                // Open the project at its first location with panes, else its root.
-                let live = self.live_locations().into_iter().find(|l| l.project == p);
                 let first = self.projects[p].folders.first().map(|f| f.id.clone());
-                live.unwrap_or(Loc { project: p, slot: if self.projects[p].is_unclassified() { first } else { None } })
+                Loc { project: p, slot: first }
             }
         };
         self.go_to(loc);

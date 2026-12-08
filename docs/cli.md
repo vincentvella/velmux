@@ -15,6 +15,7 @@ velmux claim <branch> --repo api      # in a workstream: a slot in that repo, li
 velmux claim <branch> --workstream x  # from a checkout: into workstream x, not this pane
 velmux claim -C ../api <branch> --rehome  # move this pane to api for good: release leaves it there
 velmux workstream [name] [--json]     # its slots (the one you're in, or all of them)
+velmux workstream [name] --rename <new>  # rename it (the one you're in, or that one)
 velmux release [slot]            # park the work, reset the slot, keep its dependencies
 velmux status [--json]           # every slot: branch, dirty, ↓ behind / ↑ ahead, port; parked work
 velmux sync [slot]               # fetch, then rebase (or merge) onto the base ref

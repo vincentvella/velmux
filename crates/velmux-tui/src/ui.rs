@@ -53,6 +53,10 @@ pub enum Row {
     ScratchHeading,
     /// A parked workstream (index into `App::parked_workstreams`).
     ParkedWorkstream(usize),
+    /// A workstream's own parked branch (index into its folder's `parked`).
+    OwnedParked(Loc, usize),
+    /// A claimed slot under its repo, opened in the pool: (project, slot id).
+    PoolSlot(usize, String),
     Location(Loc),
     /// A slot's second line: its number, how it stands against the base,
     /// its PR (the branch gets the whole first line).
@@ -176,24 +180,33 @@ pub fn display_rows(app: &App) -> Vec<Row> {
     let repos: Vec<usize> = app.ordered_projects().into_iter().filter(|&p| !app.projects[p].is_unclassified()).collect();
     // Workstreams first, each with its slots (from any repo); its `+` starts one.
     out.push(Row::WorkstreamsHeading);
-    let (work, scratch): (Vec<Loc>, Vec<Loc>) = app.workstreams().into_iter().partition(|ws| !app.members(ws).is_empty());
+    let (scratch, work): (Vec<Loc>, Vec<Loc>) = app.workstreams().into_iter().partition(|ws| app.is_scratch(ws));
     for ws in work {
         let members = app.members(&ws);
-        out.push(Row::Location(ws));
+        let parked = app.folder(&ws).map_or(0, |f| f.parked.len());
+        out.push(Row::Location(ws.clone()));
         for m in members {
             out.push(Row::Location(m.clone()));
             out.push(Row::Detail(m));
         }
+        out.extend((0..parked).map(|i| Row::OwnedParked(ws.clone(), i)));
     }
     // Released ones with work still parked, to bring back whole.
     out.extend((0..app.parked_workstreams.len()).filter(|&i| !app.parked_branches(i).is_empty()).map(Row::ParkedWorkstream));
+    // The pool: each repo a line (its free slots); the one opened shows its
+    // checkout and its claimed slots.
     if !repos.is_empty() {
         out.push(Row::Blank);
-        out.push(Row::Heading("REPOS"));
+        out.push(Row::Heading("POOL"));
     }
+    // (The checkout you're in always shows: where you are stays in view.)
+    let here = app.current_loc().filter(|l| l.slot.is_none() && app.overview.is_none()).map(|l| l.project);
     for p in repos {
         out.push(Row::Project(p));
-        out.push(Row::Location(Loc { project: p, slot: None }));
+        if app.pool_open == Some(p) || here == Some(p) {
+            out.push(Row::Location(Loc { project: p, slot: None }));
+            out.extend(app.projects[p].slots.iter().filter(|s| s.status == Status::InUse).map(|s| Row::PoolSlot(p, s.id.clone())));
+        }
     }
     // Always there: its `+` starts a scratch session.
     out.push(Row::Blank);
@@ -210,17 +223,13 @@ pub fn display_rows(app: &App) -> Vec<Row> {
     out
 }
 
-/// Sidebar rows with their screen line, scrolled just enough to keep the
-/// current location visible. Shared by drawing and mouse hit-testing.
-pub fn sidebar_rows(app: &App, height: u16) -> Vec<(u16, Row)> {
-    // Fixed header: buttons, a rule, the view switch, a gap.
-    let header = [Row::TopBar, Row::Divider, Row::ViewTabs, Row::Blank];
-    let top = header.len();
-    let (body, at) = match app.sidebar_view {
+/// The sidebar's rows under its fixed header, and the one the place you're
+/// in ends on (a slot has two), for scrolling.
+fn sidebar_body(app: &App) -> (Vec<Row>, Option<usize>) {
+    match app.sidebar_view {
         SidebarView::Spaces => {
             let rows = display_rows(app);
             let current = app.current_loc();
-            // Its last line (a slot has two), so all of it stays in view.
             let at = rows.iter().rposition(|r| matches!(r, Row::Location(l) | Row::Detail(l) if Some(l) == current.as_ref()));
             (rows, at)
         }
@@ -230,10 +239,37 @@ pub fn sidebar_rows(app: &App, height: u16) -> Vec<(u16, Row)> {
             let at = rows.iter().position(|r| matches!(r, Row::Agent { pane, second: true } if Some(app.panes[*pane].id) == focus));
             (rows, at)
         }
-    };
-    let usable = (height.saturating_sub(1) as usize).saturating_sub(top); // minus the status line
-    let start = at.map_or(0, |at| (at + 1).saturating_sub(usable));
-    header
+    }
+}
+
+/// Fixed header: buttons, a rule, the view switch, a gap.
+const SIDEBAR_HEADER: [Row; 4] = [Row::TopBar, Row::Divider, Row::ViewTabs, Row::Blank];
+
+/// The sidebar's first row shown (scrolled by hand, else just enough to keep
+/// the place you're in visible), and the furthest it can scroll.
+pub fn sidebar_window(app: &App, height: u16) -> (usize, usize) {
+    let (body, at) = sidebar_body(app);
+    let usable = (height.saturating_sub(1) as usize).saturating_sub(SIDEBAR_HEADER.len()); // minus the status line
+    let max = body.len().saturating_sub(usable);
+    let follow = at.map_or(0, |at| (at + 1).saturating_sub(usable));
+    (app.sidebar_scroll.unwrap_or(follow).min(max), max)
+}
+
+/// The place you're in is on screen in the sidebar.
+pub fn current_in_view(app: &App, height: u16) -> bool {
+    let (_, at) = sidebar_body(app);
+    let usable = (height.saturating_sub(1) as usize).saturating_sub(SIDEBAR_HEADER.len());
+    let (start, _) = sidebar_window(app, height);
+    at.is_none_or(|at| at >= start && at < start + usable)
+}
+
+/// Sidebar rows with their screen line, scrolled (see [`sidebar_window`]).
+/// Shared by drawing and mouse hit-testing.
+pub fn sidebar_rows(app: &App, height: u16) -> Vec<(u16, Row)> {
+    let (body, _) = sidebar_body(app);
+    let usable = (height.saturating_sub(1) as usize).saturating_sub(SIDEBAR_HEADER.len());
+    let (start, _) = sidebar_window(app, height);
+    SIDEBAR_HEADER
         .into_iter()
         .chain(body.into_iter().skip(start).take(usable))
         .enumerate()
@@ -347,7 +383,8 @@ fn rollup_of<'a>(t: &Theme, panes: impl Iterator<Item = &'a Pane>) -> Vec<(&'sta
 
 
 
-/// `◌ checkout   2 branches · 3h`: a released workstream with work parked.
+/// `◇ checkout   2 branches · 3h`: a released workstream with work parked
+/// (hollow: parked; a live one is `◆`).
 fn draw_parked_workstream(app: &App, i: usize, y: u16, side: u16, buf: &mut Buffer) {
     let t = &app.theme;
     let dim = Style::new().fg(t.dim);
@@ -365,10 +402,149 @@ fn draw_parked_workstream(app: &App, i: usize, y: u16, side: u16, buf: &mut Buff
     let right = format!("{n} branch{} · {age}", if n == 1 { "" } else { "es" });
     let right_edge = side.saturating_sub(1);
     let rw = right.chars().count() as u16;
-    buf.set_string(3, y, "◌", dim);
-    let room = right_edge.saturating_sub(rw + 1).saturating_sub(5) as usize;
-    buf.set_stringn(5, y, &pw.name, room, Style::new().fg(t.text2).add_modifier(Modifier::ITALIC));
+    buf.set_string(1, y, "◇", dim);
+    let room = right_edge.saturating_sub(rw + 1).saturating_sub(3) as usize;
+    buf.set_stringn(3, y, &pw.name, room, Style::new().fg(t.text2).add_modifier(Modifier::ITALIC));
     if rw + 8 < side {
+        buf.set_string(right_edge.saturating_sub(rw), y, &right, dim);
+    }
+}
+
+/// `n/m free`, coloured by how many are left (see [`free_color`]); a repo
+/// without a pool yet (a claim makes one) says so.
+pub fn free_of(app: &App, project: usize) -> Option<(String, Color)> {
+    let t = &app.theme;
+    let total = app.projects[project].slots.len();
+    if total == 0 {
+        return Some(("no slots".into(), t.dim));
+    }
+    let free = free_slots(app, project);
+    Some((format!("{free}/{total} free"), free_color(t, free, total)))
+}
+
+/// Green when all are free, through yellow at half, to red when none are:
+/// by the fraction free, so 2/4 and 4/8 match while 2/5 and 2/6 differ. A
+/// theme in the 16 terminal colours (which don't blend) gets the nearest.
+pub fn free_color(t: &Theme, free: usize, total: usize) -> Color {
+    let r = if total == 0 { 1.0 } else { free as f32 / total as f32 };
+    let (from, to, k) = if r >= 0.5 { (t.working, t.done, (r - 0.5) * 2.0) } else { (t.blocked, t.working, r * 2.0) };
+    match (from, to) {
+        (Color::Rgb(a, b, c), Color::Rgb(x, y, z)) => {
+            let mix = |p: u8, q: u8| (p as f32 + (q as f32 - p as f32) * k).round() as u8;
+            Color::Rgb(mix(a, x), mix(b, y), mix(c, z))
+        }
+        _ if k >= 0.5 => to,
+        _ => from,
+    }
+}
+
+/// A repo's line in the pool: its name, its checkout's uncommitted changes and
+/// agents, and its free slots.
+fn draw_pool_repo(app: &App, p: usize, y: u16, side: u16, current: Option<&Loc>, buf: &mut Buffer) {
+    let t = &app.theme;
+    let project = &app.projects[p];
+    let open = app.pool_open == Some(p);
+    let here = app.overview == Some(p) || current.is_some_and(|c| c.project == p && c.slot.is_none());
+    let base = if here && app.overview == Some(p) { Style::new().bg(t.selected_bg) } else { Style::new() };
+    if app.overview == Some(p) {
+        buf.set_style(Rect::new(0, y, side, 1), base);
+        buf.set_string(0, y, "▌", base.fg(t.accent));
+    }
+    let mut marks: Vec<(String, Style)> = Vec::new();
+    let checkout = Loc { project: p, slot: None };
+    // Its checkout's agents, when worth a look (working, needing you, done):
+    // an idle one isn't news here.
+    for (g, n, style) in rollup_of(t, app.panes.iter().filter(|q| q.loc == checkout)).into_iter().filter(|(g, ..)| *g != "○") {
+        marks.push((if n > 1 { format!("{g}{n}") } else { g.to_string() }, style));
+    }
+    // Its free slots, in a column of their own (right-aligned, one width).
+    if let Some((text, color)) = free_of(app, p) {
+        marks.push((format!("{text:>8}"), Style::new().fg(color)));
+    }
+    let badge_w = marks.iter().map(|(m, _)| m.chars().count() as u16).sum::<u16>() + marks.len().saturating_sub(1) as u16;
+    let right_edge = side.saturating_sub(1);
+    if badge_w > 0 && badge_w + 6 < side {
+        let mut x = right_edge - badge_w;
+        for (m, style) in &marks {
+            buf.set_string(x, y, m, style.patch(base));
+            x += m.chars().count() as u16 + 1;
+        }
+    }
+    let name_style = base.add_modifier(Modifier::BOLD).fg(if here || open { t.text } else { t.text2 });
+    let changes = if project.base_changes > 0 { format!(" ✎{}", project.base_changes) } else { String::new() };
+    let room = right_edge.saturating_sub(badge_w + 2).saturating_sub(1).saturating_sub(changes.chars().count() as u16) as usize;
+    buf.set_stringn(1, y, project.name(), room, name_style);
+    let x = 1 + project.name().chars().count().min(room) as u16;
+    buf.set_string(x, y, &changes, base.fg(t.dirty));
+}
+
+/// A claimed slot under its opened repo: `1 feat/x → Saved cards`.
+fn draw_pool_slot(app: &App, p: usize, id: &str, y: u16, side: u16, buf: &mut Buffer) {
+    let t = &app.theme;
+    let project = &app.projects[p];
+    let Some(slot) = project.slots.iter().find(|s| s.id == id) else { return };
+    let num = id.trim_start_matches("slot-");
+    let branch = slot.branch.clone().unwrap_or_else(|| "detached".into());
+    let loc = Loc { project: p, slot: Some(id.to_string()) };
+    let ws = app.workstream_of(&loc).and_then(|w| w.slot);
+    let right_edge = side.saturating_sub(1);
+    buf.set_string(3, y, num, Style::new().fg(t.dim));
+    let x = 4 + num.chars().count() as u16;
+    let mut text = branch;
+    if slot.dirty {
+        text.push('*');
+    }
+    let ws_text = ws.map(|w| format!(" → {w}")).unwrap_or_default();
+    let room = right_edge.saturating_sub(x) as usize;
+    let shown: String = text.chars().take(room).collect();
+    buf.set_string(x, y, &shown, Style::new().fg(t.text2));
+    let x = x + shown.chars().count() as u16;
+    let room = right_edge.saturating_sub(x) as usize;
+    buf.set_stringn(x, y, &ws_text, room, Style::new().fg(t.dim));
+}
+
+/// A workstream's slot drawn under it, as a branch of its tree: whether it's
+/// the last thing under it (`└`, else `├`). `None`: not in a workstream.
+fn last_under_workstream(app: &App, slot: &Loc) -> Option<bool> {
+    let ws = app.workstream_of(slot)?;
+    let members = app.members(&ws);
+    let parked = app.folder(&ws).map_or(0, |f| f.parked.len());
+    Some(parked == 0 && members.last() == Some(slot))
+}
+
+/// The tree guide at the left of a row under a workstream.
+fn draw_guide(app: &App, y: u16, mark: &str, selected: bool, buf: &mut Buffer) {
+    let t = &app.theme;
+    let base = if selected { Style::new().bg(t.selected_bg) } else { Style::new() };
+    buf.set_string(1, y, mark, base.fg(t.dim));
+}
+
+/// A workstream's own parked branch, under it: `└ ▫ feat/x   2 files · 3h`
+/// (hollow: parked; a live slot is `▪`).
+fn draw_owned_parked(app: &App, ws: &Loc, i: usize, y: u16, side: u16, buf: &mut Buffer) {
+    let t = &app.theme;
+    let dim = Style::new().fg(t.dim);
+    let Some((base, branch)) = app.folder(ws).and_then(|f| f.parked.get(i)) else { return };
+    let parked = app.projects.iter().find(|p| p.base() == Some(base.as_path())).and_then(|p| p.parked.iter().find(|w| &w.branch == branch));
+    let right = parked.map(|w| {
+        let s = velmux_pool::state::now().saturating_sub(w.parked_at);
+        let age = match s {
+            0..60 => "now".to_string(),
+            60..3600 => format!("{}m", s / 60),
+            3600..86400 => format!("{}h", s / 3600),
+            _ => format!("{}d", s / 86400),
+        };
+        format!("{} · {age}", w.what())
+    });
+    let right = right.unwrap_or_default();
+    let right_edge = side.saturating_sub(1);
+    let rw = right.chars().count() as u16;
+    let last = app.folder(ws).is_some_and(|f| i + 1 == f.parked.len());
+    draw_guide(app, y, if last { "└" } else { "├" }, false, buf);
+    buf.set_string(3, y, "▫", dim);
+    let room = right_edge.saturating_sub(rw + 1).saturating_sub(5) as usize;
+    buf.set_stringn(5, y, branch, room, Style::new().fg(t.text2).add_modifier(Modifier::ITALIC));
+    if rw > 0 && rw + 8 < side {
         buf.set_string(right_edge.saturating_sub(rw), y, &right, dim);
     }
 }
@@ -383,16 +559,21 @@ fn draw_location_row(app: &App, loc: &Loc, y: u16, side: u16, selected: bool, bu
     let project = &app.projects[loc.project];
     let name = app.views.get(loc).and_then(|v| v.name.clone());
     let (glyph, glyph_color, label, dirty) = match &loc.slot {
-        None => (Some("◆"), t.base_glyph, name.unwrap_or_else(|| "base".into()), false),
-        Some(id) if app.is_workstream(loc) => (Some("◇"), t.accent, name.unwrap_or_else(|| id.clone()), false),
+        // Glyphs: filled is live, hollow parked; a diamond a workstream, a
+        // square a slot (a branch); a checkout is home, `⌂`.
+        None => (Some("⌂"), t.base_glyph, name.unwrap_or_else(|| "base".into()), false),
+        // (A scratch session not promoted yet looks like any other.)
+        Some(id) if app.is_workstream(loc) && !app.is_scratch(loc) => (Some("◆"), t.accent, name.unwrap_or_else(|| id.clone()), false),
         Some(id) if project.is_unclassified() => (None, Color::Reset, name.unwrap_or_else(|| id.clone()), false),
         Some(id) => {
             let slot = project.slots.iter().find(|s| &s.id == id);
             let branch = slot.and_then(|s| s.branch.clone()).unwrap_or_else(|| "detached".into());
-            (Some("▣"), t.slot_glyph, name.unwrap_or(branch), slot.is_some_and(|s| s.dirty))
+            (Some("▪"), t.slot_glyph, name.unwrap_or(branch), slot.is_some_and(|s| s.dirty))
         }
     };
     let text = if selected { base.fg(t.text).add_modifier(Modifier::BOLD) } else { base.fg(t.text2) };
+    // A workstream is what you work in: the strongest line in its tree.
+    let text = if app.is_workstream(loc) && !app.is_scratch(loc) { text.add_modifier(Modifier::BOLD) } else { text };
 
     // Right side first, so the label knows how much room it has: its agents'
     // states (and a workstream's PRs). (A slot's health is on its second line.)
@@ -438,7 +619,14 @@ fn draw_location_row(app: &App, loc: &Loc, y: u16, side: u16, selected: bool, bu
             x += m.chars().count() as u16 + 1;
         }
     }
-    let mut x = 3;
+    // Top-level rows under a heading (workstreams, scratch sessions) start
+    // where repos' names do; a checkout sits one step in, under its repo.
+    let mut x = if project.is_unclassified() { 1 } else { 3 };
+    // A workstream's slot: a branch of its tree, one step in.
+    if let Some(last) = last_under_workstream(app, loc) {
+        draw_guide(app, y, if last { "└" } else { "├" }, selected, buf);
+        x = 3;
+    }
     if let Some(g) = glyph {
         buf.set_string(x, y, g, base.fg(glyph_color));
         x += 2;
@@ -540,6 +728,7 @@ pub fn detail_pieces(app: &App, loc: &Loc, side: u16, selected: bool) -> Vec<Pie
             }
         }
     }
+    // (Under its slot's name.)
     let (mut x, end) = (5u16, side.saturating_sub(1));
     let mut out = Vec::new();
     for (i, part) in parts.into_iter().enumerate() {
@@ -571,6 +760,10 @@ fn draw_location_detail(app: &App, loc: &Loc, y: u16, side: u16, selected: bool,
         let base = Style::new().bg(t.selected_bg);
         buf.set_style(Rect::new(0, y, side, 1), base);
         buf.set_string(0, y, "▌", base.fg(t.accent));
+    }
+    // The tree carries on past it to the next thing under its workstream.
+    if last_under_workstream(app, loc) == Some(false) {
+        draw_guide(app, y, "│", selected, buf);
     }
     for p in detail_pieces(app, loc, side, selected) {
         buf.set_string(p.x, y, &p.text, p.style);
@@ -697,21 +890,13 @@ pub fn draw(app: &App, buf: &mut Buffer) -> Option<Position> {
                 buf.set_stringn(1, y, title, side.saturating_sub(4) as usize, dim.add_modifier(Modifier::BOLD));
                 buf.set_string(side.saturating_sub(3), y, "+", Style::new().fg(t.accent).add_modifier(Modifier::BOLD));
             }
-            Row::Project(p) => {
-                let here = current.as_ref().is_some_and(|c| c.project == p);
-                let style = Style::new().add_modifier(Modifier::BOLD).fg(if here { t.text } else { t.text2 });
-                let free = free_slots(app, p);
-                let right = if free > 0 { format!("{free} free") } else { String::new() };
-                let rw = right.chars().count() as u16;
-                let room = side.saturating_sub(rw + 3) as usize;
-                buf.set_stringn(1, y, app.projects[p].name(), room, style);
-                if rw > 0 {
-                    buf.set_string(side.saturating_sub(rw + 1), y, right, dim);
-                }
-            }
-            Row::Location(loc) => draw_location_row(app, &loc, y, side, current.as_ref() == Some(&loc), buf),
+            Row::Project(p) => draw_pool_repo(app, p, y, side, current.as_ref(), buf),
+            Row::PoolSlot(p, id) => draw_pool_slot(app, p, &id, y, side, buf),
+            // (With a repo's page up, its line is what's selected, not its checkout.)
+            Row::Location(loc) => draw_location_row(app, &loc, y, side, current.as_ref() == Some(&loc) && app.overview.is_none(), buf),
             Row::Detail(loc) => draw_location_detail(app, &loc, y, side, current.as_ref() == Some(&loc), buf),
             Row::ParkedWorkstream(i) => draw_parked_workstream(app, i, y, side, buf),
+            Row::OwnedParked(ws, i) => draw_owned_parked(app, &ws, i, y, side, buf),
             Row::Pane(_) | Row::Blank => {}
             Row::TopBar => {
                 let gray = Style::new().fg(t.text2);
@@ -798,7 +983,7 @@ pub fn draw(app: &App, buf: &mut Buffer) -> Option<Position> {
     draw_header(app, body, buf);
 
     let mut cursor = None;
-    match current.as_ref().filter(|loc| app.views.contains_key(loc)) {
+    match current.as_ref().filter(|loc| app.views.contains_key(loc) && app.overview.is_none()) {
         Some(loc) => {
             let titled = app.titled(loc);
             let (rects, dividers) = app.view_rects(loc);
@@ -834,9 +1019,10 @@ pub fn draw(app: &App, buf: &mut Buffer) -> Option<Position> {
                 }
             }
         }
-        None => {
-            draw_empty(app, current.as_ref(), body, buf);
-        }
+        None => match app.overview {
+            Some(p) => draw_overview(app, p, body, buf),
+            None => draw_empty(app, current.as_ref(), body, buf),
+        },
     }
 
     // Status line: the bottom row of the sidebar (or, with it hidden, the pane
@@ -1294,6 +1480,114 @@ pub fn empty_hit(app: &App, body: Rect, x: u16, y: u16) -> Option<crate::keys::A
     rows.into_iter().find(|(ry, _)| *ry == y).map(|(_, it)| it.action)
 }
 
+/// Where a repo's page puts its rows: the area, and each clickable line's
+/// screen row with where it goes (its checkout; a slot, or None when free).
+fn overview_layout(app: &App, p: usize, body: Rect) -> (Rect, Vec<(u16, Option<Loc>, String)>) {
+    let area = Rect::new(body.x + 3, body.y + 1, body.width.saturating_sub(6), body.height.saturating_sub(2));
+    let project = &app.projects[p];
+    let mut lines = Vec::new();
+    let mut y = area.y + 3;
+    lines.push((y, Some(Loc { project: p, slot: None }), "base".to_string()));
+    for s in &project.slots {
+        y += 1;
+        let loc = Loc { project: p, slot: Some(s.id.clone()) };
+        lines.push((y, (s.status == Status::InUse).then_some(loc), s.id.clone()));
+    }
+    (area, lines)
+}
+
+/// The checkout or slot under a click on a repo's page.
+pub fn overview_hit(app: &App, p: usize, body: Rect, x: u16, y: u16) -> Option<Loc> {
+    let (area, lines) = overview_layout(app, p, body);
+    if x < area.x || x >= area.right() {
+        return None;
+    }
+    lines.into_iter().find(|(ly, ..)| *ly == y).and_then(|(_, loc, _)| loc)
+}
+
+/// A repo's page: its pool at a glance. The checkout, then every slot with
+/// its branch, how it stands, its PR and the workstream holding it.
+fn draw_overview(app: &App, p: usize, body: Rect, buf: &mut Buffer) {
+    use velmux_pool::gh::{Checks, PrState};
+    let t = &app.theme;
+    let project = &app.projects[p];
+    let (area, lines) = overview_layout(app, p, body);
+    let (x, w) = (area.x, area.width as usize);
+    buf.set_stringn(x, area.y, project.name(), w, Style::new().fg(t.text).add_modifier(Modifier::BOLD));
+    if let Some((text, color)) = free_of(app, p) {
+        let tw = text.chars().count() as u16;
+        if (tw as usize) + project.name().chars().count() + 2 < w {
+            buf.set_string(area.right() - tw, area.y, &text, Style::new().fg(color));
+        }
+    }
+    let about = match &project.pool {
+        Some(pool) => format!("{} · base ref {}", short_home(&pool.base), pool.base_ref()),
+        None => "no pool yet: claim a slot to make one".into(),
+    };
+    buf.set_stringn(x, area.y + 1, &about, w, Style::new().fg(t.dim));
+    let col = |n: usize| x + n as u16;
+    for (y, loc, id) in &lines {
+        let dim = Style::new().fg(t.dim);
+        if id == "base" {
+            buf.set_string(x, *y, "⌂", Style::new().fg(t.base_glyph));
+            buf.set_string(col(2), *y, "base", Style::new().fg(t.text2));
+            let mut right = String::new();
+            if project.base_changes > 0 {
+                right = format!("✎{} uncommitted (move them to a slot)", project.base_changes);
+            }
+            buf.set_stringn(col(16), *y, &right, w.saturating_sub(16), Style::new().fg(t.dirty));
+            continue;
+        }
+        let slot = project.slots.iter().find(|s| &s.id == id);
+        let num = id.trim_start_matches("slot-");
+        buf.set_string(x, *y, num, dim);
+        let Some(s) = slot.filter(|_| loc.is_some()) else {
+            buf.set_string(col(2), *y, "free", dim);
+            continue;
+        };
+        let branch = s.branch.clone().unwrap_or_else(|| "detached".into());
+        let mut text = branch.clone();
+        if s.dirty {
+            text.push('*');
+        }
+        let mut how = Vec::new();
+        if s.behind > 0 {
+            how.push(format!("↓{}", s.behind));
+        }
+        if s.ahead > 0 {
+            how.push(format!("↑{}", s.ahead));
+        }
+        if let Some(pr) = project.prs.get(&branch) {
+            let mark = match (pr.state, pr.checks) {
+                (PrState::Merged, _) => "⇡",
+                (_, Checks::Failing) => "✗",
+                (_, Checks::Pending) => "…",
+                (_, Checks::Passing) => "✓",
+                _ => "",
+            };
+            how.push(format!("#{}{mark}", pr.number));
+        }
+        let ws = loc.as_ref().and_then(|l| app.workstream_of(l)).and_then(|w| w.slot).map(|w| format!("→ {w}")).unwrap_or_default();
+        let branch_w = 28.min(w.saturating_sub(4));
+        buf.set_stringn(col(2), *y, &text, branch_w, Style::new().fg(t.text2));
+        let how = how.join(" ");
+        let hx = 3 + branch_w;
+        buf.set_stringn(col(hx), *y, &how, w.saturating_sub(hx), dim);
+        let wx = hx + how.chars().count() + 2;
+        buf.set_stringn(col(wx), *y, &ws, w.saturating_sub(wx), Style::new().fg(t.accent));
+    }
+    // Its checkout's keys, which act here: a Claude to plan, a slot by hand.
+    let ky = lines.last().map_or(area.y + 3, |(y, ..)| y + 2);
+    if ky + 2 < area.bottom() {
+        for (i, (k, what)) in [("a", "new Claude in its checkout"), ("n", "claim a slot yourself")].iter().enumerate() {
+            let y = ky + i as u16;
+            buf.set_string(x, y, *k, Style::new().fg(t.accent).add_modifier(Modifier::BOLD));
+            buf.set_stringn(col(3), y, what, w.saturating_sub(3), Style::new().fg(t.text2));
+        }
+        buf.set_stringn(x, ky + 3, "click a row to go there", w, Style::new().fg(t.dim));
+    }
+}
+
 /// A place with no panes (or nothing added yet: the welcome): what it is, and
 /// what you can do, a key each.
 fn draw_empty(app: &App, loc: Option<&Loc>, body: Rect, buf: &mut Buffer) {
@@ -1696,5 +1990,25 @@ fn draw_screen(screen: &vt100::Screen, area: Rect, buf: &mut Buffer) {
                 out.set_symbol(symbol).set_style(style);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod free_color_tests {
+    use super::*;
+
+    #[test]
+    fn the_free_colour_follows_the_fraction_free() {
+        let (t, _) = crate::theme::resolve(Some("rose-pine"), &Default::default());
+        assert_eq!(free_color(&t, 2, 4), free_color(&t, 4, 8), "the same fraction, the same colour");
+        assert_ne!(free_color(&t, 2, 5), free_color(&t, 2, 6), "different fractions, different shades");
+        assert_eq!(free_color(&t, 5, 5), t.done);
+        assert_eq!(free_color(&t, 0, 5), t.blocked);
+        assert_eq!(free_color(&t, 2, 4), t.working);
+        // Terminal colours don't blend: the nearest end.
+        let mut basic = t.clone();
+        (basic.done, basic.working, basic.blocked) = (Color::Green, Color::Yellow, Color::Red);
+        assert_eq!(free_color(&basic, 4, 5), Color::Green);
+        assert_eq!(free_color(&basic, 1, 5), Color::Red);
     }
 }

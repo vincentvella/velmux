@@ -20,7 +20,7 @@ pub struct Theme {
     pub accent: Color,
     /// Background of the current row / selected menu item.
     pub selected_bg: Color,
-    /// Glyphs: `◆` base, `▣` slot.
+    /// Glyphs: `⌂` base, `▪` slot.
     pub base_glyph: Color,
     pub slot_glyph: Color,
     /// `*` uncommitted changes.

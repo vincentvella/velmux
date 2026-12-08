@@ -5,6 +5,36 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
+### Changed
+
+- A workstream stays a workstream, with or without slots: releasing its last
+  slot no longer turns it into a scratch session. Scratch sessions are their
+  own kind, promoted to a workstream for good when their Claude claims a slot
+  or from their menu (**make it a workstream…**).
+- A slot released from a workstream on its own parks its branch with that
+  workstream (`▫ feat/x` under it), to resume back into it or discard, instead
+  of as a separate parked workstream. A parked workstream left that way by
+  0.23.0 joins its open workstream of the same name.
+
+### Added
+
+- `velmux workstream --rename "<new name>"` renames the workstream you're in
+  (or `velmux workstream "<name>" --rename …`, any one); the velmux skill tells
+  a workstream's Claude to name its workstream in plain English with it.
+- The sidebar scrolls with the wheel when it's longer than the screen (it
+  only followed the place you were in, so its end could be out of reach).
+- The sidebar's repos are now the **Pool**: a line each, with its free slots
+  out of all of them (`3/5 free`, its colour sliding from green through
+  yellow to red by the fraction free: 2/4 and 4/8 match; `no slots` for a
+  repo without a pool) and its
+  checkout's agents and changes. Clicking one opens it in place (its checkout
+  and claimed slots, each with its workstream) and shows its page in the pane
+  area: every slot with its branch, how it stands, its PR and its workstream.
+- A workstream's slots and parked branches hang under it as a tree (`├ ▪`,
+  `└ ▫`), so what belongs to which is clear. Sidebar glyphs: filled is live and
+  hollow parked, a diamond a workstream (`◆` / `◇`) and a square a slot
+  (`▪` / `▫`); a checkout is `⌂`; a workstream's name is bold.
+
 ## [0.23.0] - 2026-12-08
 
 ### Changed

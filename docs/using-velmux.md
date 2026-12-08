@@ -21,16 +21,20 @@ From the top:
 
 The spaces view has three sections:
 
-- **Workstreams** (`◇`): every piece of work, each with its one Claude and the
-  **slots** it holds (`▣`, the branch on the first line, its repo and `@N`, how
+- **Workstreams** (`◆`): every piece of work, each with its one Claude and the
+  **slots** it holds (`▪`, the branch on the first line, its repo and `@N`, how
   it stands against the base and its PR on the second), from any repos. Slots
   only show here, under their workstream. Released work waits as a **parked**
-  workstream (`◌`). The heading's `+` starts one; see [Workstreams](workstreams.md).
-- **Repos**: each repo's checkout (`◆ base`), with its free slots a count on
-  the repo's line.
-- **Scratch**: sessions not tied to a repo yet (workstreams with no slots).
-  The heading's `+` (or `<prefix> S`) starts one; once its Claude claims a
-  slot to write code, it moves up among the workstreams.
+  workstream (`◇`). The heading's `+` starts one; see [Workstreams](workstreams.md).
+- **Pool**: a line per repo: its checkout's agents and uncommitted changes
+  (`✎2`), and its free slots out of all of them (`3/5 free`, sliding from
+  green through yellow to red by the fraction free). Click one to open it: its checkout (`⌂ base`) and
+  each claimed slot with the workstream holding it, and its page in the pane
+  area (every slot, free or not, with how it stands and its PR); click a row in
+  either to go there. The checkout you're in always shows.
+- **Scratch**: sessions not tied to a repo yet. The heading's `+` (or
+  `<prefix> S`) starts one; once its Claude claims a slot to write code (or
+  you pick **make it a workstream…**), it's promoted to a workstream for good.
 
 Each row shows its agents' states on the right:
 

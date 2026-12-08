@@ -68,6 +68,9 @@ slots, named after the repo, each a worktree on its own branch.
 
 - `velmux workstream` lists its slots (repo, branch, path, dirty, ↓ behind /
   ↑ ahead the base; `--json` for the details).
+- Its name is plain English for the work ("Saved cards checkout"), not a branch.
+  If it doesn't say what the work is (e.g. still `scratch`), rename it:
+  `velmux workstream --rename "<name>"`.
 - Make changes inside those subfolders, and commit in each repo's own git.
 - To bring in a repo: `velmux claim <short-branch-name> --repo <repo>` (its
   name in velmux, or its path). The slot is linked here as `<repo>/`, and your
