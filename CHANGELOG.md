@@ -5,13 +5,16 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-08
+
 ### Changed
 
 - **Workstreams are how you work.** Every piece of work is a workstream: one
   Claude, one tab, and slots from any repos. A Claude claiming a slot from a
-  repo's checkout makes a workstream and moves into it as its Claude; a slot you claim yourself gets one too, with its Claude
-  started; a slot claimed outside velmux is wrapped in one. The sidebar lists
-  workstreams (slots only show under theirs) and each repo as its checkout.
+  repo's checkout makes a workstream and moves into it as its Claude; a slot
+  you claim yourself gets one too, with its Claude started; a slot claimed
+  outside velmux is wrapped in one. The sidebar lists workstreams (slots only
+  show under theirs) and each repo as its checkout.
 - Workstreams have English names: the claiming Claude's title for its
   conversation, else one made from the branch (`feat/saved-cards` is "Saved
   cards"). A scratch session takes one when it claims its first slot, and
@@ -482,7 +485,8 @@ The first release.
   and CI status per slot, per-slot ports, and live restarts that keep every
   pane running.
 
-[Unreleased]: https://github.com/vincentvella/velmux/compare/v0.22.1...HEAD
+[Unreleased]: https://github.com/vincentvella/velmux/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/vincentvella/velmux/releases/tag/v0.23.0
 [0.22.1]: https://github.com/vincentvella/velmux/releases/tag/v0.22.1
 [0.22.0]: https://github.com/vincentvella/velmux/releases/tag/v0.22.0
 [0.21.0]: https://github.com/vincentvella/velmux/releases/tag/v0.21.0
