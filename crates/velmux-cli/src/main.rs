@@ -692,7 +692,12 @@ fn print_parked(parked: &[ParkedView]) {
 /// `velmux workstream [name] [--json]`.
 fn workstream(name: Option<String>, json: bool) -> Result<()> {
     let all = velmux_tui::workstreams()?;
-    let wanted = name.or_else(|| std::env::var("VELMUX_WORKSTREAM").ok().filter(|n| !n.is_empty()));
+    // The one you're in: by where you are (its folder or one of its slots; a
+    // workstream can be renamed since this shell started), else by name.
+    let cwd = std::env::current_dir().ok().and_then(|d| d.canonical().ok());
+    let inside = |p: &Path| cwd.as_ref().zip(p.canonical().ok()).is_some_and(|(c, p)| c.starts_with(p));
+    let here = all.iter().find(|w| inside(&w.folder) || w.slots.iter().any(|s| inside(&s.slot.path))).map(|w| w.name.clone());
+    let wanted = name.or(here).or_else(|| std::env::var("VELMUX_WORKSTREAM").ok().filter(|n| !n.is_empty()));
     let shown: Vec<&velmux_tui::WorkstreamInfo> = match &wanted {
         Some(n) => match all.iter().find(|w| &w.name == n) {
             Some(w) => vec![w],

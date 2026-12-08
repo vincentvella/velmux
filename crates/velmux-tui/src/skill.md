@@ -36,10 +36,12 @@ velmux claim feat/short-name
 It prints the slot's path; work there from then on (use that path for every
 file edit and command). It can take minutes when the slot installs
 dependencies: wait for it (run it in the foreground, with a long timeout).
-A second claim from your pane while one is running is refused. Inside velmux, your pane moves under that slot in the
-sidebar. If the branch already exists (or was parked), you get it back with any
-parked changes restored. If a slot already has that branch checked out, your
-pane moves into that slot instead of taking another.
+A second claim from your pane while one is running is refused. Inside velmux,
+the claim makes a **workstream** holding that slot (named after your
+conversation) and your pane becomes its one Claude. If the branch already
+exists (or was parked), you get it back with any parked changes restored. If a
+slot already has that branch checked out, your pane moves into its workstream
+instead of taking another slot.
 
 ## In a slot
 
@@ -55,17 +57,21 @@ pane moves into that slot instead of taking another.
 
 ## In a workstream
 
-Work that spans repos (an API change and the app that uses it) can be a
-**workstream**: slots from one or more repos, grouped. In one
+Every piece of work in velmux is a **workstream**: one Claude, and slots from
+one or more repos (an API change and the app that uses it). In one
 (`$VELMUX_WORKSTREAM`), each subfolder of your folder is a link to one of its
 slots, named after the repo, each a worktree on its own branch.
+
+- **No slots yet** (a scratch session): talk, plan and explore freely, but as
+  soon as the work belongs in a repo, claim a slot for it (below) before
+  changing any code. This session then becomes that change's workstream.
 
 - `velmux workstream` lists its slots (repo, branch, path, dirty, ↓ behind /
   ↑ ahead the base; `--json` for the details).
 - Make changes inside those subfolders, and commit in each repo's own git.
-- To bring in another repo: `velmux claim <short-branch-name> --repo <repo>`
-  (its name in velmux, or its path). The slot is linked here as `<repo>/`, and
-  your pane stays where it is.
+- To bring in a repo: `velmux claim <short-branch-name> --repo <repo>` (its
+  name in velmux, or its path). The slot is linked here as `<repo>/`, and your
+  pane stays where it is. Never edit a repo's checkout directly.
 - From a repo's checkout, `velmux claim <branch> --workstream <name>` claims a
   slot into a workstream (making it if needed) instead of moving you there.
 - You are the workstream's one agent: there's no other agent here to hand

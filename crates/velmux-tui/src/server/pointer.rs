@@ -416,7 +416,7 @@ impl App {
         let target = match row {
             ui::Row::Location(l) if self.is_workstream(&l) => Some(l),
             ui::Row::Location(l) | ui::Row::Detail(l) if self.workstream_of(&l).is_some() => self.workstream_of(&l),
-            ui::Row::Project(_) | ui::Row::Parked(..) | ui::Row::Heading("REPOS") => None,
+            ui::Row::Project(_) | ui::Row::Heading("REPOS") => None,
             ui::Row::Location(l) | ui::Row::Detail(l) if !self.projects[l.project].is_unclassified() => None,
             _ => return None,
         };
@@ -431,7 +431,7 @@ impl App {
                     self.add_to_workstream(&ws, slot);
                     self.toast(&format!("added to {}", ws.slot.unwrap_or_default()));
                 }
-                Some((None, _)) => self.remove_from_workstream(slot),
+                Some((None, _)) => self.split_out(slot),
                 None => {}
             }
             return;
@@ -486,7 +486,7 @@ impl App {
                 return self.run(if x < side / 2 { Action::NewSpace } else { Action::Menu });
             }
             // A click on parked work offers resume / discard.
-            ui::Row::Parked(..) | ui::Row::ParkedWorkstream(_) => return self.open_context_menu(x, y),
+            ui::Row::ParkedWorkstream(_) => return self.open_context_menu(x, y),
             ui::Row::ViewTabs => {
                 self.sidebar_view = if x <= ui::VIEW_SPLIT_X { ui::SidebarView::Spaces } else { ui::SidebarView::Agents };
                 self.full_redraw = true;
@@ -514,7 +514,7 @@ impl App {
                 return;
             }
             // The `+` at the right of the scratch and workstreams headings.
-            ui::Row::SessionsDivider => {
+            ui::Row::ScratchHeading => {
                 if x + 4 >= side {
                     self.new_session();
                 }
@@ -527,7 +527,7 @@ impl App {
                 return;
             }
             ui::Row::Heading(_) | ui::Row::AgentGroup(_) | ui::Row::Divider | ui::Row::Blank => return,
-            ui::Row::TopBar | ui::Row::ViewTabs | ui::Row::Agent { .. } | ui::Row::Parked(..) | ui::Row::ParkedWorkstream(_) => unreachable!("handled above"),
+            ui::Row::TopBar | ui::Row::ViewTabs | ui::Row::Agent { .. } | ui::Row::ParkedWorkstream(_) => unreachable!("handled above"),
             ui::Row::Location(loc) | ui::Row::Detail(loc) => loc,
             ui::Row::Project(p) => {
                 // Open the project at its first location with panes, else its root.

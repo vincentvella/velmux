@@ -14,15 +14,18 @@ Each task starts as a conversation in the repo's **checkout**: `<prefix> a` (or
 next straight away rather than waiting.
 
 Every Claude reads and plans in the checkout, which it can't edit (velmux keeps
-it clean), and **claims a slot** of its own when it's ready to change code. Its
-pane moves under that slot, its conversation is named after the branch, and the
-slot keeps its dependencies warm, so it's building and testing within seconds.
+it clean), and **claims a slot** of its own when it's ready to change code. The
+claim makes a **workstream** holding that slot, named in English after the
+conversation, and the Claude moves into it as its one Claude; the slot keeps its dependencies warm, so
+it's building and testing within seconds.
 Each slot gets its own `$PORT` (3020 for slot 2; more with
 [`[ports]`](configuration.md#ports)), so five slots can all run their dev
 servers at once.
 
-To do something by hand instead, claim a slot yourself (`<prefix> n`) and work
-in a shell there.
+To do something by hand instead, claim a slot yourself (`<prefix> n`): it's a
+workstream of its own too. Not sure which repo yet? A scratch session
+(`<prefix> S`) is a workstream with no slots: its Claude talks and plans, and
+claims the first slot once the work belongs in a repo.
 
 ## Keep up without watching
 
@@ -46,7 +49,8 @@ repo, and opens it where it ran.
 
 ## Review
 
-When an agent has something to show, its slot is where to look:
+When an agent has something to show, its workstream (and the slot under it) is
+where to look:
 
 - **Open it in your editor** or a shell there: right-click the slot, or
   `<prefix> space` (the menu for whatever's focused).
@@ -62,9 +66,9 @@ When an agent has something to show, its slot is where to look:
 - **Merged**: the slot shows `⏏ free`; click it to hand the slot back.
 - **Not finished**: release it anyway (its menu, or the agent runs
   `velmux release`). Uncommitted work is **parked** on its branch and the slot
-  is reset, dependencies kept. Parked work shows under its repo (`◌ feat/x`);
-  click it for **resume in a slot**: the work and its conversation come back in
-  whatever slot is free.
+  is reset, dependencies kept. The workstream waits as a parked one
+  (`◌ feat/x`); click it for **resume workstream**: the work and its
+  conversation come back in whatever slots are free.
 - Parked work you'll never come back to gets flagged after 30 days; the repo's
   menu clears it out.
 
@@ -73,11 +77,10 @@ its scrollback, and each Claude resumes its conversation.
 
 ## Work that spans repos
 
-When one change needs two repos (an API and the app that calls it), make it a
-**[workstream](workstreams.md)**: the `+` on the Workstreams heading, or a
-slot's **add to workstream…**. It has one Claude, started with it, which sees
-each repo as a subfolder and can claim a slot in another repo itself
-(`velmux claim <branch> --repo api`).
+When one change needs two repos (an API and the app that calls it), its
+**[workstream](workstreams.md)** just holds a slot in each: its Claude claims
+the second itself (`velmux claim <branch> --repo api`), or move a slot in from
+its menu (**move to workstream…**). The Claude sees each repo as a subfolder.
 
 Its row sums up all its PRs (`3 PR ✗1`), its menu syncs every slot and pushes
 every branch for PRs at once, and when everything has merged it says so and

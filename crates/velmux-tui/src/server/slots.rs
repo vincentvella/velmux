@@ -10,6 +10,25 @@ impl App {
     /// is stashed).
     pub(super) fn release_for(&mut self, pane: u64) -> String {
         let Some(loc) = self.pane(pane).map(|p| p.loc.clone()) else { return "error: that pane isn't in velmux".into() };
+        // In a workstream: all of it when it has one slot (unfinished work is
+        // parked, and this conversation goes back where it came from), else
+        // the slot this pane is working in.
+        if self.is_workstream(&loc) {
+            let members = self.members(&loc);
+            let name = loc.slot.clone().unwrap_or_default();
+            if members.len() <= 1 {
+                self.release_workstream(loc);
+                return format!("releasing the workstream {name}; this conversation is back where it started");
+            }
+            let cwd = self.pane(pane).and_then(Pane::working_dir);
+            let hit = members.into_iter().find(|m| self.loc_cwd(m).zip(cwd.as_ref()).is_some_and(|(dir, cwd)| cwd.starts_with(dir)));
+            let Some(slot) = hit else {
+                return format!("error: {name} has several slots; release the workstream from its menu, or run this from inside the slot to release");
+            };
+            let id = slot.slot.clone().unwrap_or_default();
+            self.release_location(slot, None);
+            return format!("releasing {id}; it leaves {name}");
+        }
         let Some(slot) = loc.slot.clone().filter(|_| !self.projects[loc.project].is_unclassified()) else {
             return "error: this pane isn't in a slot (nothing to release)".into();
         };
@@ -90,6 +109,8 @@ impl App {
 
     /// Move a running pane to another location (its process is untouched).
     pub(super) fn move_pane(&mut self, id: u64, to: Loc) {
+        // A workstream's slot isn't a place of its own: its workstream is.
+        let to = self.workstream_of(&to).unwrap_or(to);
         let Some(from) = self.pane(id).map(|p| p.loc.clone()) else { return };
         if from == to {
             return;
@@ -130,7 +151,7 @@ impl App {
     /// Release a slot, moving the panes open in it back to its repo's
     /// checkout, still running (as `velmux release` does for its own pane);
     /// their conversations are kept with the parked branch too.
-    pub(super) fn release_moving_panes(&mut self, slot: Loc) {
+    pub(super) fn release_moving_panes(&mut self, slot: Loc, also: Vec<String>) {
         let base = Loc { project: slot.project, slot: None };
         let here: Vec<(u64, Option<String>)> = self.panes.iter().filter(|p| p.loc == slot).map(|p| (p.id, p.session.clone())).collect();
         for (id, _) in &here {
@@ -139,7 +160,7 @@ impl App {
         if self.current.as_ref() == Some(&slot) && !here.is_empty() {
             self.go_to(base);
         }
-        self.release_keeping(slot, here.into_iter().filter_map(|(_, s)| s).collect());
+        self.release_keeping(slot, here.into_iter().filter_map(|(_, s)| s).chain(also).collect());
     }
 
     /// [`release_location`](Self::release_location), keeping `sessions` (ones
@@ -308,8 +329,15 @@ impl App {
     /// it's still open (back in the base after `velmux release`), moved over;
     /// else the session resumed from its transcript; else a shell there.
     pub(super) fn resume_sessions(&mut self, loc: Loc, sessions: &[String]) {
+        let loc = self.workstream_of(&loc).unwrap_or(loc);
+        // A workstream has one Claude: if it has it, that's who carries on.
+        if self.is_workstream(&loc) && self.workstream_agent(&loc).is_some() {
+            return;
+        }
+        // (Into a workstream from anywhere: its Claude may be waiting in a checkout.)
+        let project = (!self.is_workstream(&loc)).then_some(loc.project);
         for id in sessions {
-            if let Some(pane) = self.live_session_pane(id, Some(loc.project)) {
+            if let Some(pane) = self.live_session_pane(id, project) {
                 self.move_pane(pane, loc.clone());
                 self.focus = Some(pane);
                 self.current = Some(loc);
@@ -369,7 +397,7 @@ impl App {
 
     /// Rebase (or merge) a slot's branch onto the base ref, in the background.
     pub(super) fn sync_slot(&mut self) {
-        let Some(loc) = self.current_loc() else { return };
+        let Some(loc) = self.slot_here() else { return self.say("focus a slot to sync it with the base") };
         let (Some(slot), Some(pool)) = (loc.slot.clone(), self.projects[loc.project].pool.clone()) else {
             return self.say("focus a slot to sync it with the base");
         };

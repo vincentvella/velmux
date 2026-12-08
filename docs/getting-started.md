@@ -102,14 +102,16 @@ next.
 1. **Start a conversation in the repo:** `ctrl+b a` (or right-click the repo).
    Claude reads, explores and plans in your checkout without touching it.
 2. **Claude claims a slot** when it's ready to change code: it runs
-   `velmux claim feat/short-name`, gets a warm worktree on that branch, and its
-   pane moves under that slot in the sidebar.
+   `velmux claim feat/short-name`, gets a warm worktree on that branch, and the
+   claim makes a **workstream** (named after the conversation) that it moves
+   into, with the slot under it in the sidebar.
 3. **It works there**: builds, tests and commits in the slot, with its own
    `$PORT` for dev servers. You see its state in the sidebar and get a
    notification when it needs you or finishes.
 4. **Hand it back** with `velmux release` (Claude does this itself, or you do
-   from the slot's right-click menu). Uncommitted work is parked, the slot is
-   reset with its dependencies kept, and the conversation returns to your repo.
+   from the workstream's right-click menu). Uncommitted work is parked, the slot
+   is reset with its dependencies kept, and the conversation returns to your
+   repo.
 
 Run several of these at once: that's the point.
 

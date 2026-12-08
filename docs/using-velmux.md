@@ -21,14 +21,16 @@ From the top:
 
 The spaces view has three sections:
 
-- **Workstreams** (`◇`): work that spans repos, each with its slots from any of
-  them. The heading's `+` starts one; see [Workstreams](workstreams.md).
-- **Repos**: each repo with its checkout (`◆ base`) and its **claimed slots**
-  (`▣`, the branch on the first line, `@N`, how it stands against the base and
-  its PR on the second; free slots are a count on the repo's line), then
-  **parked** branches (`◌`) waiting to be resumed.
-- **Scratch**: shells (or anything) outside any repo; the heading's `+` (or
-  `<prefix> S`) starts one in your `scratch_dir`.
+- **Workstreams** (`◇`): every piece of work, each with its one Claude and the
+  **slots** it holds (`▣`, the branch on the first line, its repo and `@N`, how
+  it stands against the base and its PR on the second), from any repos. Slots
+  only show here, under their workstream. Released work waits as a **parked**
+  workstream (`◌`). The heading's `+` starts one; see [Workstreams](workstreams.md).
+- **Repos**: each repo's checkout (`◆ base`), with its free slots a count on
+  the repo's line.
+- **Scratch**: sessions not tied to a repo yet (workstreams with no slots).
+  The heading's `+` (or `<prefix> S`) starts one; once its Claude claims a
+  slot to write code, it moves up among the workstreams.
 
 Each row shows its agents' states on the right:
 
@@ -76,7 +78,7 @@ press next:
 | `n` / `r` | claim a slot (asks for a branch) / release it |
 | `u` | sync the slot with the base |
 | `P` | open the slot's PR (or push and start one) |
-| `N` / `S` | new space / new scratch session |
+| `N` / `S` | new space / new scratch session (a workstream with no slots yet) |
 | `c` / `e` | shell / editor here (splits the focused pane) |
 | `\|` / `-` | split right / down with a shell |
 | arrows, `H J K L` | focus a neighbour, resize |

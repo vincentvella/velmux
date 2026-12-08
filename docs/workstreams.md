@@ -1,35 +1,65 @@
 # Workstreams
 
-Some work spans repos: an API change and the app that uses it, a library and
-the services that depend on it. A **workstream** groups slots from one or more
-repos as one piece of work, with a place of its own where its one Claude works
-across all of them.
+Every piece of work in velmux is a **workstream**: one Claude, one tab, and the
+slots it holds, from one repo or several (an API change and the app that uses
+it). Repos are where slots come from; the workstream is what you work in.
 
 ```
 WORKSTREAMS                +
-  ◇ checkout
-  ▣ feat/saved-cards       ●
-    @2 webapp · #142✓
-  ▣ feat/saved-cards
-    @1 api · ↓3
+  ◇ Saved cards checkout   ●
+    ▣ feat/saved-cards
+      @2 webapp · #142✓
+    ▣ feat/saved-cards
+      @1 api · ↓3
+  ◌ checkout   2 branches · 3h
+
+REPOS
+ webapp            3 free
+   ◆ base
+
+SCRATCH                    +
+  ◇ scratch                ○
 ```
 
-A workstream's slots are listed under it rather than under their repos (the
-repos keep their checkout, free slots and parked work). Its own row sums up
-their pull requests: `3 PR ✗1 …1 ⇡1` (how many, failing checks, checks still
-running, merged), or `✓` when every open one passes; its menu's **open all
-PRs** opens each in your browser; **sync all slots** brings every slot that's
-behind its base up to date, and **push & open PRs** pushes every slot that has
-no PR yet and opens one for each. Once every slot's PR has merged, it says so
-(a notification) and its row shows **⏏ release**: a click hands it all back.
+A slot shows only under its workstream. A workstream's row sums up its slots'
+pull requests: `3 PR ✗1 …1 ⇡1` (how many, failing checks, checks still running,
+merged), or `✓` when every open one passes; its menu's **open all PRs** opens
+each in your browser; **sync all slots** brings every slot that's behind its
+base up to date, and **push & open PRs** pushes every slot that has no PR yet
+and opens one for each. Once every slot's PR has merged, it says so (a
+notification) and its row shows **⏏ release**: a click hands it all back.
 
-## Its place, and its one Claude
+## How one starts
+
+- **A Claude in a repo's checkout claims a slot** (`velmux claim <branch>`):
+  the claim makes a workstream holding the slot, and the Claude moves into it
+  as its one Claude.
+
+Workstreams have English names: the claiming Claude's own title for its
+conversation ("Saved cards checkout"), else one made from the branch
+(`feat/saved-cards` is "Saved cards"). **rename workstream** (its menu, or
+`<prefix> W`) renames it everywhere: in velmux, for its Claude, and for
+`velmux workstream`.
+- **You claim a slot** (`<prefix> n`, a repo's menu): a workstream of its own,
+  with its Claude started.
+- **A scratch session** (`<prefix> S`, the `+` on the Scratch heading, or the
+  `+` on the Workstreams heading for one with a name of your choosing) is a
+  workstream with no slots yet, listed under **Scratch**. Its Claude talks,
+  plans and explores, and claims the first slot (`velmux claim <branch> --repo
+  <repo>`) as soon as the work belongs in a repo; the session then moves up
+  among the workstreams, as that change's, and takes its name.
+- A slot claimed outside velmux (`velmux claim` in a plain terminal) gets a
+  workstream of its own the next time velmux looks.
+
+## One Claude, one tab
 
 A workstream has **one Claude**, started when you make it. Asking for another
-there (or in one of its slots) takes you to that one. Shells, dev servers and
-editors open there as anywhere else. A slot that joins with a Claude of its
-own has that conversation parked with it; it comes back if the slot leaves the
-workstream, and goes with the branch if the slot is released.
+there (or on one of its slots) takes you to that one. It has **one tab**:
+shells, dev servers and editors open as splits in it (**shell here** on a slot
+opens one working in that slot, with its `$PORT`), and asking for a new tab
+there says so. Repos' checkouts keep their tabs.
+
+## Its folder
 
 Its folder (`.pools/.persistent/ws-<id>/`, next to the repos' pools; the id is
 random, so a later workstream of the same name never shares its conversation)
@@ -40,21 +70,20 @@ repo as a subfolder, and has each slot in reach. velmux also writes a
 so their instructions load from the start. Panes there get
 `$VELMUX_WORKSTREAM`.
 
-## Making one, adding slots
+## Moving slots between workstreams
 
-- The `+` on the **Workstreams** heading starts an empty one (it asks for a name).
-- In a workstream, **claim a slot in a repo…** (its right-click menu, or `n` on
-  its empty screen) picks a repo, asks for a branch, and claims a slot there
-  into it.
-- Right-click a slot: **add to workstream…** picks one, or **new workstream…**
-  starts one with it.
-- Drag a slot onto a workstream (its row or one of its slots); drag it back onto
-  the repos, or right-click it for **leave workstream**, to take it out.
-- From a workstream's place, an agent (or you) brings in another repo with
-  `velmux claim <branch> --repo <repo>` (the repo's name in velmux, or its path).
-  The slot is linked in the folder and the pane stays put. From a repo's
-  checkout, `velmux claim <branch> --workstream <name>` claims a slot into a
-  workstream (making it if needed) instead of moving there.
+- Its Claude brings in another repo with `velmux claim <branch> --repo <repo>`
+  (the repo's name in velmux, or its path; without `--repo`, the repo of the
+  slot it's working in, or the workstream's only repo). The slot is linked in
+  the folder and the pane stays put. From a repo's checkout,
+  `velmux claim <branch> --workstream <name>` claims a slot into a workstream
+  (making it if needed) instead of moving there.
+- Right-click a slot: **move to workstream…** picks another (or a new one);
+  **move to its own workstream** takes it out of one holding several. Dragging
+  a slot onto a workstream does the same, and onto the repos gives it one of
+  its own.
+- A workstream a slot leaves empty goes; its Claude's conversation is kept
+  with the slot, and comes back if the slot moves out on its own again.
 
 ## From the command line
 
@@ -66,17 +95,14 @@ agents.
 ## Done
 
 Right-click the workstream: **release workstream…** hands back every slot in
-it (unfinished work is parked, as a release does) and removes it. Panes open in
-its slots move back to their repo's checkout, still running (their
-conversations are kept with the parked work too), and the workstream's own
-panes (the conversation that worked across the repos) move to its first repo's
-checkout. Released with work still unfinished, it's kept as one, folder and
-all: `◌ checkout   2 branches · 3h`
-under Workstreams (its branches aren't listed under their repos meanwhile).
-Click it for **resume workstream**: it's made again in the same folder, every
-branch still parked is claimed back into it with its work and conversations,
-and its Claude resumes its conversation there. **forget it** drops it and leaves
-the branches parked in their repos. Its folder goes once nothing is working in
-it and it isn't kept to resume. **remove
-workstream** only ungroups: its slots go back to their repos, still claimed.
-A slot released on its own leaves its workstream.
+it (unfinished work is parked, as a release does) and removes it. Its panes
+move back to the checkout they came from (else its first repo's), still
+running. `velmux release` from its Claude does the same when it holds one
+slot; with several, it releases the slot the pane is working in. Released with
+work still unfinished, it's kept as one, folder and all:
+`◌ checkout   2 branches · 3h` under Workstreams. Click it for **resume
+workstream**: it's made again in the same folder, every branch still parked is
+claimed back into it with its work, and its Claude resumes its conversation
+there. **discard its parked changes…** drops the parked work (the branches are
+kept). Its folder goes once nothing is working in it and it isn't kept to
+resume.

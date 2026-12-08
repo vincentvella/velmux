@@ -11,6 +11,12 @@ impl App {
     /// alone: velmux only renames a conversation that has no name, or still
     /// has the one velmux gave it.
     /// A session's transcript, found once and remembered.
+    /// Claude's own title for the conversation a pane runs, once it has one.
+    pub(super) fn pane_title(&self, pane: u64) -> Option<String> {
+        let session = self.pane(pane)?.session.clone()?;
+        self.ai_title_of(&self.transcript_of(&session)?)
+    }
+
     fn transcript_of(&self, session: &str) -> Option<PathBuf> {
         let mut known = self.transcripts.borrow_mut();
         if let Some(path) = known.get(session).filter(|p| p.is_file()) {
