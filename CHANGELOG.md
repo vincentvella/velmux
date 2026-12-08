@@ -5,6 +5,8 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-08
+
 ### Changed
 
 - A workstream stays a workstream, with or without slots: releasing its last
@@ -26,14 +28,19 @@ What changed in each release of velmux. Each version links to its release
 - The sidebar's repos are now the **Pool**: a line each, with its free slots
   out of all of them (`3/5 free`, its colour sliding from green through
   yellow to red by the fraction free: 2/4 and 4/8 match; `no slots` for a
-  repo without a pool) and its
-  checkout's agents and changes. Clicking one opens it in place (its checkout
-  and claimed slots, each with its workstream) and shows its page in the pane
-  area: every slot with its branch, how it stands, its PR and its workstream.
+  repo without a pool) and its checkout's agents and changes. Clicking one
+  opens it in place (its checkout and claimed slots, each with its
+  workstream) and shows its page in the pane area: every slot with its
+  branch, how it stands, its PR and its workstream.
 - A workstream's slots and parked branches hang under it as a tree (`├ ▪`,
   `└ ▫`), so what belongs to which is clear. Sidebar glyphs: filled is live and
   hollow parked, a diamond a workstream (`◆` / `◇`) and a square a slot
   (`▪` / `▫`); a checkout is `⌂`; a workstream's name is bold.
+
+### Fixed
+
+- Moving a workstream's only slot into another removed it, but left you on
+  it: a blank place, and its repo no longer refreshed often.
 
 ## [0.23.0] - 2026-12-08
 
@@ -515,7 +522,8 @@ The first release.
   and CI status per slot, per-slot ports, and live restarts that keep every
   pane running.
 
-[Unreleased]: https://github.com/vincentvella/velmux/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/vincentvella/velmux/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/vincentvella/velmux/releases/tag/v0.24.0
 [0.23.0]: https://github.com/vincentvella/velmux/releases/tag/v0.23.0
 [0.22.1]: https://github.com/vincentvella/velmux/releases/tag/v0.22.1
 [0.22.0]: https://github.com/vincentvella/velmux/releases/tag/v0.22.0
