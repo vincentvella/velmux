@@ -36,10 +36,12 @@ velmux claim feat/short-name
 It prints the slot's path; work there from then on (use that path for every
 file edit and command). It can take minutes when the slot installs
 dependencies: wait for it (run it in the foreground, with a long timeout).
-A second claim from your pane while one is running is refused. Inside velmux, your pane moves under that slot in the
-sidebar. If the branch already exists (or was parked), you get it back with any
-parked changes restored. If a slot already has that branch checked out, your
-pane moves into that slot instead of taking another.
+A second claim from your pane while one is running is refused. Inside velmux,
+the claim makes a **workstream** holding that slot (named after your
+conversation) and your pane becomes its one Claude. If the branch already
+exists (or was parked), you get it back with any parked changes restored. If a
+slot already has that branch checked out, your pane moves into its workstream
+instead of taking another slot.
 
 ## In a slot
 
