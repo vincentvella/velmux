@@ -5,6 +5,12 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
+### Changed
+
+- Releasing a workstream closes its panes (its Claude, any shells) instead of
+  moving them to a repo's checkout: its conversation is kept with it, and
+  resuming the workstream brings it back. The confirmation says so.
+
 ## [0.25.2] - 2026-12-08
 
 ### Fixed

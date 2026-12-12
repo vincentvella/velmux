@@ -501,9 +501,8 @@ impl App {
     }
 
     /// Hand back every slot in a workstream (parking unfinished work as a
-    /// release does), then remove it. Panes open in its slots move back to
-    /// their repo's checkout, still running, as `velmux release` does for one;
-    /// their conversations are also kept with the parked branch.
+    /// release does), then remove it, closing its panes: its Claude's
+    /// conversation is kept with it (and with each parked branch), to resume.
     pub(super) fn release_workstream(&mut self, ws: Loc) {
         let members = self.members(&ws);
         let n = members.len();
@@ -527,26 +526,12 @@ impl App {
             self.parked_workstreams.retain(|p| p.name != name);
             self.parked_workstreams.push(session::ParkedWorkstream { name, branches, sessions: sessions.clone(), parked_at: velmux_pool::state::now(), path });
         }
-        // The workstream's own panes (the conversation that worked across the
-        // repos) go to its first repo's checkout, still running.
-        let to = members.first().map(|m| Loc { project: m.project, slot: None });
         for slot in members {
             // Its Claude goes with each branch too (claimed back by hand, it returns).
-            self.release_moving_panes(slot, sessions.clone());
+            self.release_keeping(slot, sessions.clone());
         }
-        if let Some(to) = to {
-            let own: Vec<(u64, Option<Loc>)> = self.panes.iter().filter(|p| p.loc == ws).map(|p| (p.id, p.home.clone())).collect();
-            for (id, home) in &own {
-                let dest = home.clone().filter(|h| !self.projects[h.project].removed).unwrap_or_else(|| to.clone());
-                if let Some(p) = self.panes.iter_mut().find(|p| p.id == *id) {
-                    p.home = None;
-                }
-                self.move_pane(*id, dest);
-            }
-            if !own.is_empty() && self.current.as_ref() == Some(&ws) {
-                self.go_to(to);
-            }
-        }
+        // Its panes close with it (its Claude's conversation is kept with it,
+        // to resume): there's nothing left for them to work on.
         self.remove_workstream(ws.clone());
         self.say(format!("released {n} slot(s) and removed {}", ws.slot.unwrap_or_default()));
     }

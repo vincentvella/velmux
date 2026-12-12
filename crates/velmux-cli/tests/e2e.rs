@@ -14,7 +14,7 @@ fn base_claude_claims_a_slot_and_releases_it() {
     let repo = env.repo("app");
     let ui = env.attach(&repo);
     ui.prefix("a");
-    let id = ui.claude_id();
+    ui.claude_id();
     // Its claim makes a workstream, with it as its Claude.
     ui.line("claim feat/e2e");
     ui.wait_for("claimed ");
@@ -23,12 +23,11 @@ fn base_claude_claims_a_slot_and_releases_it() {
     let slot = env.slot(&repo, "slot-1");
     assert_eq!((slot["status"].as_str(), slot["branch"].as_str()), (Some("inuse"), Some("feat/e2e")));
     ui.wait_for("│E2e · claude");
-    // Released (its only slot), it's back in the checkout.
+    // Released (its only slot): the workstream goes, and its Claude closes with it.
     ui.line("release");
     env.until("slot-1 to be free", || env.slot(&repo, "slot-1")["status"] == "free");
-    ui.wait_for("app › base");
     ui.wait_gone_text("◆ E2e");
-    assert!(ui.screen().contains(&format!("FAKE-CLAUDE id={id}")), "the same conversation, back in the base");
+    env.until("its Claude closed", || env.json(&repo, &["panes", "--json"]).as_array().unwrap().is_empty());
 }
 
 #[test]
@@ -73,6 +72,9 @@ fn a_failed_install_still_claims_and_no_install_skips_it() {
     assert_eq!(before, 0, "no installs for the claim or the slots it set up");
     ui.line("release");
     env.until("slot-1 to be free", || env.slot(&repo, "slot-1")["status"] == "free");
+    // (Its Claude closed with its workstream: a new one.)
+    ui.prefix("a");
+    ui.claude_id();
     // Without it the install runs, fails, and the slot is claimed all the same.
     ui.line("claim feat/b --no-fetch");
     let on_b = || env.json(&repo, &["status", "--json"]).as_array().unwrap().iter().find(|s| s["branch"] == "feat/b").cloned();
@@ -261,13 +263,13 @@ fn parked_work_resumes_with_its_claude() {
     ui.line("sh echo wip > wip.txt");
     ui.wait_for("ran true");
     ui.line("release");
-    // Parked: a parked workstream, to bring back whole.
+    // Parked: a parked workstream, to bring back whole; its Claude closed with it.
     ui.wait_for("◇ Park");
     let parked = env.json(&repo, &["parked", "--json"]);
     assert_eq!(parked[0]["branch"], "feat/park");
     assert_eq!(parked[0]["sessions"][0], id.as_str());
-
-    // Its Claude is still open (back in the base): resuming moves it over.
+    env.until("its Claude closed", || env.json(&repo, &["panes", "--json"]).as_array().unwrap().is_empty());
+    // Resumed: the work, and the conversation from its transcript.
     ui.click_on("◇ Park", false);
     ui.wait_for("resume workstream");
     ui.send(b"\r");
@@ -275,33 +277,9 @@ fn parked_work_resumes_with_its_claude() {
     env.until("the stash restored", || {
         env.json(&repo, &["status", "--json"]).as_array().unwrap().iter().find(|s| s["branch"] == "feat/park").is_some_and(|s| Path::new(s["path"].as_str().unwrap()).join("wip.txt").exists())
     });
-    let screen = ui.wait_for("│Park · claude");
-    assert!(screen.contains(&format!("FAKE-CLAUDE id={id} mode=new")), "the live conversation moved, not a new one:\n{screen}");
-    assert_eq!(env.json(&repo, &["panes", "--json"]).as_array().unwrap().len(), 1, "just the one Claude");
-    env.until("nothing parked", || env.json(&repo, &["parked", "--json"]).as_array().unwrap().is_empty());
-}
-
-#[test]
-fn parked_work_resumes_a_closed_claude_from_its_transcript() {
-    let env = Env::new();
-    let repo = env.repo("app");
-    let ui = env.attach(&repo);
-    ui.prefix("a");
-    let id = ui.claude_id();
-    ui.line("claim feat/gone");
-    ui.wait_for("claimed ");
-    ui.line("sh echo wip > wip.txt");
-    ui.wait_for("ran true");
-    ui.line("release");
-    ui.wait_for("◇ Gone");
-    ui.exit_claude();
-    // (Once velmux has seen it go: until then it's still the live conversation.)
-    env.until("the Claude to be gone", || env.json(&repo, &["panes", "--json"]).as_array().unwrap().iter().all(|p| p["agent"].is_null()));
-
-    ui.click_on("◇ Gone", false);
-    ui.wait_for("resume workstream");
-    ui.send(b"\r");
     ui.wait_for(&format!("FAKE-CLAUDE id={id} mode=resume"));
+    ui.wait_for("│Park · claude");
+    env.until("nothing parked", || env.json(&repo, &["parked", "--json"]).as_array().unwrap().is_empty());
 }
 
 #[test]
@@ -808,10 +786,8 @@ fn a_workstream_groups_slots_from_several_repos() {
     ui.send(b"y");
     env.until("both slots to be free", || env.slot(&app, "slot-1")["status"] == "free" && env.slot(&api, "slot-1")["status"] == "free");
     ui.wait_gone_text("◆ checkout");
-    // …its panes (the shell, and its Claude) are still running, in app's checkout…
-    ui.click_on("⌂ base", false);
-    ui.wait_for("still-here");
-    ui.wait_for("into the workstream checkout");
+    // …its panes (the shell, and its Claude) close with it…
+    env.until("its panes closed", || env.json(&app, &["panes", "--json"]).as_array().unwrap().is_empty());
     // …and its folder is emptied of links (kept while it may be resumed).
     env.until("no links left", || std::fs::read_dir(&dir).into_iter().flatten().flatten().all(|e| e.file_name() == "CLAUDE.md"));
 }
@@ -907,7 +883,7 @@ fn a_slots_claude_is_parked_while_it_is_in_a_workstream() {
 }
 
 #[test]
-fn a_claude_claims_in_another_repo_and_comes_back_home() {
+fn a_claude_claiming_in_another_repo_is_released_with_its_workstream() {
     let env = Env::new();
     let app = env.repo("app");
     let api = env.repo("api");
@@ -922,42 +898,37 @@ fn a_claude_claims_in_another_repo_and_comes_back_home() {
     ui.wait_for("claimed ");
     ui.wait_for("│X · claude");
     ui.wait_for("@1 api");
-    let slot = env.slot(&api, "slot-1");
-    assert_eq!((slot["status"].as_str(), slot["branch"].as_str()), (Some("inuse"), Some("feat/x")));
+    assert_eq!(env.slot(&api, "slot-1")["status"], "inuse");
     assert_eq!(env.slot(&app, "slot-1")["status"], "free", "nothing claimed in app");
     assert!(ui.screen().contains(&format!("FAKE-CLAUDE id={id}")), "the same conversation, moved");
-    // Released, it comes home to app's checkout, where it started: not to api's,
-    // which it only borrowed a slot from (until 0.19.0 it landed there).
+    // Released: api's slot is handed back and the conversation closes (not
+    // into either checkout).
     ui.line("release");
     env.until("api's slot to be free", || env.slot(&api, "slot-1")["status"] == "free");
-    ui.wait_for("app › base");
-    assert!(ui.screen().contains(&format!("FAKE-CLAUDE id={id}")), "still the same conversation");
+    env.until("its Claude closed", || env.json(&app, &["panes", "--json"]).as_array().unwrap().is_empty());
 }
 
 #[test]
-fn a_claude_rehomed_by_its_claim_stays_in_the_new_repo() {
+fn releasing_a_workstream_closes_its_panes() {
     let env = Env::new();
     let app = env.repo("app");
-    let api = env.repo("api");
-    for repo in [&app, &api] {
-        assert!(env.velmux(repo, &["init"]).status.success());
-    }
+    assert!(env.velmux(&app, &["init"]).status.success());
+    assert!(env.velmux(&app, &["claim", "feat/menu", "--no-fetch", "--no-install"]).status.success());
     let ui = env.attach(&app);
-    ui.prefix("a");
-    let id = ui.claude_id();
-    // Started in app, moving to api for good: a release leaves it in api's checkout.
-    ui.line(&format!("claim feat/x --repo {} --rehome", api.display()));
-    ui.wait_for("│X · claude");
-    ui.line("release");
-    env.until("api's slot to be free", || env.slot(&api, "slot-1")["status"] == "free");
-    ui.wait_for("api › base");
-    assert!(ui.screen().contains(&format!("FAKE-CLAUDE id={id}")), "still the same conversation");
-    // At api's checkout it is home: the next borrowed slot comes back here, not to app.
-    ui.line(&format!("claim feat/y --repo {}", app.display()));
-    ui.wait_for("│Y · claude");
-    ui.line("release");
-    env.until("app's slot to be free", || env.slot(&app, "slot-1")["status"] == "free");
-    ui.wait_for("api › base");
+    ui.click_on("feat/menu", false);
+    ui.wait_for("│Menu");
+    ui.send(b"c");
+    ui.wait_for(PROMPT);
+    ui.line("echo still-here");
+    ui.wait_for("still-here");
+    // Its menu's release: it says its panes close, and they do.
+    ui.click_on("◆ Menu", true);
+    ui.click_on("release workstream…", false);
+    ui.wait_for("its panes close");
+    ui.send(b"y");
+    env.until("the slot to be free", || env.slot(&app, "slot-1")["status"] == "free");
+    ui.wait_gone_text("◆ Menu");
+    env.until("its shell closed", || env.json(&app, &["panes", "--json"]).as_array().unwrap().is_empty());
 }
 
 #[test]
@@ -989,7 +960,7 @@ fn releasing_from_a_pane_in_one_of_several_slots_releases_that_one() {
 }
 
 #[test]
-fn releasing_a_workstreams_only_slot_releases_it_and_its_panes_go_home() {
+fn releasing_a_workstreams_only_slot_releases_the_workstream() {
     let env = Env::new();
     let app = env.repo("app");
     assert!(env.velmux(&app, &["init"]).status.success());
@@ -997,10 +968,6 @@ fn releasing_a_workstreams_only_slot_releases_it_and_its_panes_go_home() {
     let ui = env.attach(&app);
     ui.click_on("feat/menu", false);
     ui.wait_for("│Menu");
-    ui.send(b"c");
-    ui.wait_for(PROMPT);
-    ui.line("echo still-here");
-    ui.wait_for("still-here");
     // Its only slot: releasing it releases the workstream.
     ui.click_on("▪ feat/menu", true);
     ui.click_on("release slot", false);
@@ -1008,11 +975,6 @@ fn releasing_a_workstreams_only_slot_releases_it_and_its_panes_go_home() {
     ui.send(b"y");
     env.until("the slot to be free", || env.slot(&app, "slot-1")["status"] == "free");
     ui.wait_gone_text("◆ Menu");
-    // The shell is still running, now in the checkout.
-    ui.wait_for("app › base · shell");
-    ui.wait_for("still-here");
-    ui.line("echo alive");
-    ui.wait_for("alive");
 }
 
 #[test]

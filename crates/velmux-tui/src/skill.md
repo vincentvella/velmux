@@ -89,12 +89,12 @@ velmux release
 ```
 
 This hands the slot back. Uncommitted changes are stashed and the branch is
-**parked** (it shows in the sidebar to resume later), the slot is reset with its
-dependencies kept, and your conversation moves back where it came from (your
-own repo's base, even when the slot was in another repo). When the user has
-moved you to another repo for good, claim there with `--rehome`
-(`velmux claim -C <repo> <branch> --rehome`), so a release leaves you at that
-repo's base instead. Release once the work is committed (or merged), not mid-task.
+**parked** (it shows in the sidebar to resume later), and the slot is reset with
+its dependencies kept. In a workstream holding just that slot, the whole
+workstream is released and **this conversation closes** (it's kept with the
+workstream, and resuming it brings you back), so say what you finished before
+you run it. In one holding several, only the slot you're working in goes.
+Release once the work is committed (or merged), not mid-task.
 
 ## Other commands
 
