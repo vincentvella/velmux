@@ -5,6 +5,14 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
+### Fixed
+
+- A workstream whose PRs all pass showed `1 PR ✓`, and with its Claude
+  finished, `1 PR ✓ ✓`. The check joins the count now (`1 PR✓`), so a `✓` on
+  its own is only ever a finished Claude.
+- Checks still running showed as `…` (`#142…`, `…1` on a workstream), which
+  read as cut-off text; they're `▸` now (`#142▸`, `3 PR ✗1 ▸1`).
+
 ## [0.26.0] - 2026-12-11
 
 ### Changed

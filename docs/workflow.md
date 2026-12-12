@@ -55,7 +55,7 @@ where to look:
 - **Open it in your editor** or a shell there: right-click the slot, or
   `<prefix> space` (the menu for whatever's focused).
 - **Push it and open a PR**: the slot's menu, **push & open PR**. Its PR then
-  shows on the slot's second line with its checks (`#142✓`, `#143✗`, `#144…`);
+  shows on the slot's second line with its checks (`#142✓`, `#143✗`, `#144▸`);
   click the number to open it.
 - **Failing checks** go straight back to the agent: **send failures to Claude**.
 - **Behind main?** `↓3` on the slot says so; **sync with base** rebases it (or

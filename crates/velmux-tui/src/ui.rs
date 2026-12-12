@@ -589,15 +589,20 @@ fn draw_location_row(app: &App, loc: &Loc, y: u16, side: u16, selected: bool, bu
             let count = |c: Checks| open.iter().filter(|p| p.checks == c).count();
             let (failing, pending, passing) = (count(Checks::Failing), count(Checks::Pending), count(Checks::Passing));
             let merged = prs.iter().filter(|p| p.state == PrState::Merged).count();
-            marks.push((format!("{} PR", prs.len()), Style::new().fg(t.dim)));
+            // All passing: the check joins the count (`1 PR✓`), so it isn't
+            // taken for an agent's `✓` (finished) beside it.
+            let all_pass = passing > 0 && passing == open.len() && failing + pending == 0;
+            if all_pass {
+                marks.push((format!("{} PR✓", prs.len()), Style::new().fg(t.done)));
+            } else {
+                marks.push((format!("{} PR", prs.len()), Style::new().fg(t.dim)));
+            }
             if failing > 0 {
                 marks.push((format!("✗{failing}"), Style::new().fg(t.blocked)));
             }
             if pending > 0 {
-                marks.push((format!("…{pending}"), Style::new().fg(t.working)));
-            }
-            if passing > 0 && passing == open.len() && failing + pending == 0 {
-                marks.push(("✓".into(), Style::new().fg(t.done)));
+                // (Checks still running: `▸`, which every font has; `…` read as broken.)
+                marks.push((format!("▸{pending}"), Style::new().fg(t.working)));
             }
             if merged > 0 {
                 marks.push((format!("⇡{merged}"), Style::new().fg(t.accent)));
@@ -712,7 +717,7 @@ pub fn detail_pieces(app: &App, loc: &Loc, side: u16, selected: bool) -> Vec<Pie
                 (PrState::Merged, _) => ("⇡", t.accent),
                 (PrState::Closed, _) => ("×", t.dim),
                 (_, Checks::Failing) => ("✗", t.blocked),
-                (_, Checks::Pending) => ("…", t.working),
+                (_, Checks::Pending) => ("▸", t.working),
                 (_, Checks::Passing) => ("✓", t.done),
                 (_, Checks::None) => ("", t.dim),
             };
@@ -1561,7 +1566,7 @@ fn draw_overview(app: &App, p: usize, body: Rect, buf: &mut Buffer) {
             let mark = match (pr.state, pr.checks) {
                 (PrState::Merged, _) => "⇡",
                 (_, Checks::Failing) => "✗",
-                (_, Checks::Pending) => "…",
+                (_, Checks::Pending) => "▸",
                 (_, Checks::Passing) => "✓",
                 _ => "",
             };

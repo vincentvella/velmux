@@ -2422,3 +2422,21 @@ fn freeing_a_merged_slot_frees_only_that_one() {
     ui.wait_for("◆ Pair");
     ui.wait_for("▪ feat/wip");
 }
+
+#[test]
+fn a_workstreams_passing_prs_show_their_check_on_the_count() {
+    let env = Env::new();
+    let app = env.repo("app");
+    env.run_in(&app, "git remote add origin https://github.com/acme/app.git");
+    assert!(env.velmux(&app, &["init"]).status.success());
+    assert!(env.velmux(&app, &["claim", "feat/ok", "--no-fetch", "--no-install"]).status.success());
+    let prs = r#"[{"headRefName":"feat/ok","number":3,"url":"https://github.com/acme/app/pull/3","state":"OPEN","isDraft":false,
+        "statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}]"#;
+    std::fs::write(env.root.join("prs.json"), prs).unwrap();
+    let ui = env.attach(&app);
+    // All passing: the check is on the count, not a `✓` of its own (which is
+    // a finished Claude's).
+    ui.wait_for("1 PR✓");
+    let row = ui.screen().lines().find(|l| l.contains("◆ Ok")).unwrap().to_string();
+    assert!(row.contains("1 PR✓") && !row.contains("PR ✓"), "{row}");
+}
