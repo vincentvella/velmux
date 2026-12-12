@@ -110,8 +110,8 @@ next.
    notification when it needs you or finishes.
 4. **Hand it back** with `velmux release` (Claude does this itself, or you do
    from the workstream's right-click menu). Uncommitted work is parked, the slot
-   is reset with its dependencies kept, and the conversation returns to your
-   repo.
+   is reset with its dependencies kept, and the workstream closes with its
+   Claude (resume it to carry on).
 
 Run several of these at once: that's the point.
 

@@ -18,7 +18,7 @@ impl App {
             let name = loc.slot.clone().unwrap_or_default();
             if members.len() <= 1 {
                 self.release_workstream(loc);
-                return format!("releasing the workstream {name}; this conversation is back where it started");
+                return format!("releasing the workstream {name}; this conversation closes with it (resume the workstream to carry on)");
             }
             let cwd = self.pane(pane).and_then(Pane::working_dir);
             let hit = members.into_iter().find(|m| self.loc_cwd(m).zip(cwd.as_ref()).is_some_and(|(dir, cwd)| cwd.starts_with(dir)));

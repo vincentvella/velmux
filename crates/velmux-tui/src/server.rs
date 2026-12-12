@@ -2679,7 +2679,7 @@ impl App {
             Action::ReleaseWorkstream => match self.current_loc().filter(|l| self.is_workstream(l)) {
                 Some(ws) => {
                     let n = self.members(&ws).len();
-                    let label = format!("release {} and its {n} slot(s)? unfinished work is parked", ws.slot.clone().unwrap_or_default());
+                    let label = format!("release {} and its {n} slot(s)? unfinished work is parked; its panes close (its Claude resumes with it)", ws.slot.clone().unwrap_or_default());
                     self.mode = Mode::Confirm { label, action: Confirm::ReleaseWorkstream(ws) };
                 }
                 None => self.say("go to a workstream to release it"),
@@ -2852,7 +2852,7 @@ impl App {
                     match self.members(&ws).len() {
                         0 => self.say("this workstream has no slots to release"),
                         n => {
-                            let label = format!("release {} and its {n} slot(s)? unfinished work is parked", ws.slot.clone().unwrap_or_default());
+                            let label = format!("release {} and its {n} slot(s)? unfinished work is parked; its panes close (its Claude resumes with it)", ws.slot.clone().unwrap_or_default());
                             self.mode = Mode::Confirm { label, action: Confirm::ReleaseWorkstream(ws) };
                         }
                     }

@@ -115,9 +115,9 @@ agents.
 
 Right-click the workstream: **release workstream…** hands back every slot in
 it (unfinished work is parked, as a release does) and removes it. Its panes
-move back to the checkout they came from (else its first repo's), still
-running. `velmux release` from its Claude does the same when it holds one
-slot; with several, it releases the slot the pane is working in. Released with
+close with it: its Claude's conversation is kept with it, to resume.
+`velmux release` from its Claude does the same when it holds one slot; with
+several, it releases the slot the pane is working in. Released with
 work still unfinished, it's kept as one, folder and all:
 `◇ checkout   2 branches · 3h` under Workstreams. Click it for **resume
 workstream**: it's made again in the same folder, every branch still parked is
