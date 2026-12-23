@@ -142,6 +142,13 @@ enum Cmd {
         #[arg(value_name = "REPO")]
         to: String,
     },
+    /// Take a repo out of velmux, as its menu does: its checkout and slots stay
+    /// on disk. Refused while it has panes open or slots in use.
+    RemoveRepo {
+        /// Its name in velmux, or its checkout's path (which may be gone).
+        #[arg(value_name = "REPO")]
+        name: String,
+    },
     /// Print the focused pane as the server holds it (sizes and rows).
     #[command(hide = true)]
     Debug,
@@ -211,6 +218,17 @@ fn run() -> Result<()> {
         Some(Cmd::Panes { json }) => return panes(json),
         Some(Cmd::ClosePane { pane }) => {
             println!("{}", velmux_tui::close_pane(pane)?);
+            return Ok(());
+        }
+        Some(Cmd::RemoveRepo { name }) => {
+            // Only what looks like a path is made absolute: a folder here can
+            // share a repo's name (a workstream's link to a slot does).
+            let path = Path::new(&name);
+            let repo = match path.components().count() > 1 || path.is_absolute() || name == "." {
+                true => path.canonical().or_else(|_| std::path::absolute(path))?.display().to_string(),
+                false => name,
+            };
+            println!("{}", velmux_tui::remove_repo(repo)?);
             return Ok(());
         }
         Some(Cmd::Move { to }) => {
@@ -384,7 +402,7 @@ fn run() -> Result<()> {
             }
             print_table(&pool, &pool.status()?);
         }
-        Cmd::Server | Cmd::ImportHerdr { .. } | Cmd::Keys { .. } | Cmd::Restart | Cmd::Stop | Cmd::Panes { .. } | Cmd::ClosePane { .. } | Cmd::Move { .. } | Cmd::Debug | Cmd::Skill { .. } | Cmd::Doctor | Cmd::Guard | Cmd::AgentHook { .. } | Cmd::Update { .. } | Cmd::Workstream { .. } => unreachable!(),
+        Cmd::Server | Cmd::ImportHerdr { .. } | Cmd::Keys { .. } | Cmd::Restart | Cmd::Stop | Cmd::Panes { .. } | Cmd::ClosePane { .. } | Cmd::Move { .. } | Cmd::RemoveRepo { .. } | Cmd::Debug | Cmd::Skill { .. } | Cmd::Doctor | Cmd::Guard | Cmd::AgentHook { .. } | Cmd::Update { .. } | Cmd::Workstream { .. } => unreachable!(),
     }
     Ok(())
 }

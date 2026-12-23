@@ -5,6 +5,12 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
+### Added
+
+- `velmux remove-repo <repo>` takes a repo out of velmux from the command line,
+  by name or path, as **remove repo** in its menu does. It works when the repo
+  has been moved or deleted, which used to leave it listed until a restart.
+
 ## [0.26.1] - 2026-12-12
 
 ### Fixed

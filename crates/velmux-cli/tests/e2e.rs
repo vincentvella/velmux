@@ -2394,6 +2394,43 @@ fn an_empty_workstream_is_removed_from_the_command_line() {
 }
 
 #[test]
+fn a_repo_is_removed_from_the_command_line() {
+    let env = Env::new();
+    let (app, api) = (env.repo("app"), env.repo("api"));
+    for repo in [&app, &api] {
+        assert!(env.velmux(repo, &["init"]).status.success());
+    }
+    let ui = env.attach(&app);
+    let said = |o: &std::process::Output| format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let remove = |repo: &str| env.velmux(&app, &["remove-repo", repo]);
+    ui.prefix("a");
+    ui.claude_id();
+    let busy = remove("app");
+    assert!(!busy.status.success() && said(&busy).contains("pane(s) open"), "{}", said(&busy));
+    let none = remove("nope");
+    assert!(!none.status.success() && said(&none).contains("no repo \"nope\""), "{}", said(&none));
+    // Claiming a slot in the other repo by its path opens it here.
+    let n = env.json(&app, &["panes", "--json"])[0]["pane"].to_string();
+    let claim = Command::new(VELMUX)
+        .args(["claim", "feat/x", "--repo", api.to_str().unwrap(), "--no-fetch", "--no-install"])
+        .current_dir(&app)
+        .envs(env.vars())
+        .env("VELMUX_PANE", &n)
+        .output()
+        .unwrap();
+    assert!(claim.status.success(), "{}", said(&claim));
+    let held = remove("api");
+    assert!(!held.status.success() && said(&held).contains("in use"), "{}", said(&held));
+    // Its checkout deleted: removed by path, though a slot was in use, and not saved.
+    let path = api.canonicalize().unwrap();
+    std::fs::remove_dir_all(&api).unwrap();
+    let gone = remove(path.to_str().unwrap());
+    assert!(gone.status.success() && said(&gone).contains("already gone"), "{}", said(&gone));
+    let again = remove("api");
+    assert!(!again.status.success() && said(&again).contains("(open: app)"), "{}", said(&again));
+}
+
+#[test]
 fn freeing_a_merged_slot_frees_only_that_one() {
     let env = Env::new();
     let app = env.repo("app");

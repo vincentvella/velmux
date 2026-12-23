@@ -36,6 +36,9 @@ velmux panes [--json]            # every pane: its place (repo, slot, branch), w
 velmux close-pane <n>            # close pane n, as <prefix> x does
 velmux move <where>              # move this pane, still running: a repo, repo/slot-2, a path, or a branch a slot has
 
+# Repos
+velmux remove-repo <repo>       # take a repo out of velmux (name or path, even if its folder is gone); nothing on disk changes
+
 # The server
 velmux restart                   # restart in place: panes keep running
 velmux stop                      # stop it: everything comes back next time

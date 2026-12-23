@@ -546,7 +546,8 @@ pub fn serve() -> Result<()> {
                     | ClientMsg::ClosePane { .. }
                     | ClientMsg::MoveTo { .. }
                     | ClientMsg::RenameWorkstream { .. }
-                    | ClientMsg::RemoveWorkstream { .. } => Event::Control(stream, first),
+                    | ClientMsg::RemoveWorkstream { .. }
+                    | ClientMsg::RemoveRepo { .. } => Event::Control(stream, first),
                     _ => Event::Client(stream, first),
                 };
                 let _ = tx.send(ev);
@@ -1008,6 +1009,7 @@ impl App {
                         None => format!("error: no workstream {from:?}"),
                     },
                     ClientMsg::RemoveWorkstream { name } => self.remove_workstream_for(&name),
+                    ClientMsg::RemoveRepo { repo } => self.remove_repo_for(&repo),
                     ClientMsg::ReportSession { pane, session } => match self.panes.iter_mut().find(|p| p.id == pane) {
                         Some(p) => {
                             p.session = Some(session);
@@ -1325,7 +1327,7 @@ impl App {
             ClientMsg::Resize { cols, rows } => self.resize(cols, rows),
             ClientMsg::Input(bytes) => self.input(&bytes),
             // Only valid as the first message of a control connection.
-            ClientMsg::ImportHerdr { .. } | ClientMsg::Restart | ClientMsg::Stop | ClientMsg::Debug | ClientMsg::ClaimFor { .. } | ClientMsg::ReleaseFor { .. } | ClientMsg::ReportSession { .. } | ClientMsg::ClaimInto { .. } | ClientMsg::Panes | ClientMsg::ClosePane { .. } | ClientMsg::MoveTo { .. } | ClientMsg::RenameWorkstream { .. } | ClientMsg::RemoveWorkstream { .. } => {}
+            ClientMsg::ImportHerdr { .. } | ClientMsg::Restart | ClientMsg::Stop | ClientMsg::Debug | ClientMsg::ClaimFor { .. } | ClientMsg::ReleaseFor { .. } | ClientMsg::ReportSession { .. } | ClientMsg::ClaimInto { .. } | ClientMsg::Panes | ClientMsg::ClosePane { .. } | ClientMsg::MoveTo { .. } | ClientMsg::RenameWorkstream { .. } | ClientMsg::RemoveWorkstream { .. } | ClientMsg::RemoveRepo { .. } => {}
         }
     }
 
@@ -3575,13 +3577,48 @@ impl App {
             }
             Confirm::RemoveRepo(project) => {
                 self.close_panes_where(|p| p.loc.project == project);
-                self.views.retain(|l, _| l.project != project);
-                self.projects[project].removed = true;
-                let name = self.projects[project].name().to_string();
-                self.leave(&Loc { project, slot: None });
-                self.say(format!("removed {name} from velmux (its slots are untouched; run velmux there to bring it back)"));
+                let said = self.remove_repo(project);
+                self.say(said);
             }
         }
+    }
+
+    /// `velmux remove-repo`: take the repo called `repo`, or whose checkout is
+    /// at that path, out of velmux. One still in use is refused (its panes and
+    /// slots are for you to close), but never for slots whose checkout is gone.
+    fn remove_repo_for(&mut self, repo: &str) -> String {
+        let open = |p: &Project| !p.removed && !p.is_unclassified();
+        let found: Vec<usize> = (0..self.projects.len()).filter(|&i| open(&self.projects[i]) && (self.projects[i].name() == repo || self.projects[i].base() == Some(Path::new(repo)))).collect();
+        let project = match found[..] {
+            [one] => one,
+            [] => {
+                let names: Vec<&str> = self.projects.iter().filter(|p| open(p)).map(|p| p.name()).collect();
+                return format!("error: no repo {repo:?} in velmux (open: {})", names.join(", "));
+            }
+            _ => return format!("error: {} repos are called {repo}: give its path", found.len()),
+        };
+        let panes = self.panes.iter().filter(|p| p.loc.project == project).count();
+        if panes > 0 {
+            return format!("error: {repo} has {panes} pane(s) open: close them first, or remove it from its menu");
+        }
+        let p = &self.projects[project];
+        let slots = p.slots.iter().filter(|s| s.status == Status::InUse).count();
+        if slots > 0 && p.base().is_some_and(Path::exists) {
+            return format!("error: {repo} has {slots} slot(s) in use: release them first");
+        }
+        self.remove_repo(project)
+    }
+
+    /// Take a repo out of the sidebar and the saved session; what to say about it.
+    fn remove_repo(&mut self, project: usize) -> String {
+        self.views.retain(|l, _| l.project != project);
+        self.projects[project].removed = true;
+        self.leave(&Loc { project, slot: None });
+        self.full_redraw = true;
+        self.save();
+        let p = &self.projects[project];
+        let rest = if p.base().is_some_and(Path::exists) { "its slots are untouched; run velmux there to bring it back" } else { "its checkout was already gone" };
+        format!("removed {} from velmux ({rest})", p.name())
     }
 
     fn close_panes_where(&mut self, pick: impl Fn(&Pane) -> bool) {

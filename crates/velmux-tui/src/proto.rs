@@ -40,6 +40,8 @@ pub enum ClientMsg {
     RenameWorkstream { from: String, to: String },
     /// One-shot: remove an empty workstream (`velmux workstream --remove`).
     RemoveWorkstream { name: String },
+    /// One-shot: take a repo out of velmux (`velmux remove-repo`), by name or path.
+    RemoveRepo { repo: String },
 }
 
 pub enum ServerMsg {
@@ -120,6 +122,7 @@ impl ClientMsg {
             }
             ClientMsg::RenameWorkstream { from, to } => write_frame(w, 15, serde_json::json!({ "from": from, "to": to }).to_string().as_bytes()),
             ClientMsg::RemoveWorkstream { name } => write_frame(w, 16, name.as_bytes()),
+            ClientMsg::RemoveRepo { repo } => write_frame(w, 17, repo.as_bytes()),
             ClientMsg::ImportHerdr { path, with_latest_claude } => {
                 let mut p = vec![*with_latest_claude as u8];
                 p.extend_from_slice(path.as_os_str().as_encoded_bytes());
@@ -164,6 +167,7 @@ impl ClientMsg {
                 Ok(ClientMsg::RenameWorkstream { from: text("from"), to: text("to") })
             }
             16 => Ok(ClientMsg::RemoveWorkstream { name: String::from_utf8_lossy(&p).into_owned() }),
+            17 => Ok(ClientMsg::RemoveRepo { repo: String::from_utf8_lossy(&p).into_owned() }),
             11 if p.len() > 8 => {
                 let v: serde_json::Value = serde_json::from_slice(&p[8..]).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                 let text = |k: &str| v[k].as_str().map(String::from);
@@ -241,6 +245,12 @@ mod tests {
         ClientMsg::RemoveWorkstream { name: "Last slot release".into() }.write(&mut buf).unwrap();
         match ClientMsg::read(&mut buf.as_slice()).unwrap() {
             ClientMsg::RemoveWorkstream { name } => assert_eq!(name, "Last slot release"),
+            _ => panic!("read back as another message"),
+        }
+        let mut buf = Vec::new();
+        ClientMsg::RemoveRepo { repo: "/work/app".into() }.write(&mut buf).unwrap();
+        match ClientMsg::read(&mut buf.as_slice()).unwrap() {
+            ClientMsg::RemoveRepo { repo } => assert_eq!(repo, "/work/app"),
             _ => panic!("read back as another message"),
         }
     }

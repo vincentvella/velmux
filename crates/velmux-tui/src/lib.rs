@@ -149,6 +149,15 @@ pub fn remove_workstream(name: String) -> anyhow::Result<String> {
     }
 }
 
+/// `velmux remove-repo`: take a repo (its name, or its checkout's path) out of velmux.
+pub fn remove_repo(repo: String) -> anyhow::Result<String> {
+    let reply = client::request(proto::ClientMsg::RemoveRepo { repo })?;
+    match reply.strip_prefix("error: ") {
+        Some(e) => anyhow::bail!("{e}"),
+        None => Ok(reply),
+    }
+}
+
 /// `velmux restart`: re-exec the running server (picking up a rebuilt binary)
 /// without stopping any pane.
 pub fn restart_server() -> anyhow::Result<()> {
