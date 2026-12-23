@@ -2422,7 +2422,7 @@ fn a_repo_is_removed_from_the_command_line() {
     let held = remove("api");
     assert!(!held.status.success() && said(&held).contains("in use"), "{}", said(&held));
     // Its checkout deleted: removed by path, though a slot was in use, and not saved.
-    let path = api.canonicalize().unwrap();
+    let path = velmux_pool::sys::Canonical::canonical(api.as_path()).unwrap();
     std::fs::remove_dir_all(&api).unwrap();
     let gone = remove(path.to_str().unwrap());
     assert!(gone.status.success() && said(&gone).contains("already gone"), "{}", said(&gone));
