@@ -10,7 +10,8 @@ reloads it now.
 
 ```toml
 prefix = "C-b"                           # the prefix key: C-a, ctrl+space, ^], …
-slots = 5                                # slots per repo
+slots = 5                                # slots per repo, at most
+make_slots = "as-needed"                 # or "up-front": all of them at the first claim
 pool_root = "~/Workspace/.pools"         # default: next to each repo, in .pools/
 scratch_dir = "~/Workspace"              # new sessions start here; new space lists its repos
 agent = "claude"                         # the command agent panes run
@@ -73,8 +74,9 @@ Roles: `text` `text2` `dim` `accent` `selected_bg` `base_glyph` `slot_glyph`
 
 ```toml
 slots = 3
+make_slots = "up-front"             # overrides the global one
 base_ref = "origin/main"            # default: origin/HEAD, else the checkout's branch
-keep = ["node_modules", "ios/Pods"] # kept on release (sensible defaults)
+keep = ["node_modules", "ios/Pods"] # kept on release (replaces the defaults)
 link = [".env.local"]               # linked from your checkout (default: gitignored .env*)
 post_claim = ["bun run codegen"]    # run after each claim
 install = true                      # install dependencies when the lockfile changes
@@ -82,6 +84,32 @@ install = true                      # install dependencies when the lockfile cha
                                     # (in your shell, so nvm & co. pick the slot's node)
 install_cmd = "bun install"         # instead of detecting the package manager
 sync = "merge"
+```
+
+### How many slots
+
+A repo gets up to `slots` of them. With `make_slots = "as-needed"` (the
+default) a claim makes one only when none is free, so a repo you work on one
+task at a time keeps one. `"up-front"` makes them all at its first claim, for a
+pool you set up once and keep (each slot's dependencies and secrets stay put).
+`velmux init` makes them all, and installs their dependencies, either way.
+
+Lowering `slots` doesn't remove any by itself: `velmux gc` removes the free
+ones above it (not a slot in use, nor a free one with changes in it).
+
+### What a release keeps
+
+Release stashes your changes (tracked and untracked), then deletes every
+gitignored file in the slot except `keep` (node_modules, `.expo`, `.turbo`,
+`.next/cache`, `ios/Pods`, `android/.gradle`, `target`, `.venv` and `.direnv`
+by default) and the files linked from your checkout (`link`; by default its
+gitignored `.env*`). So put secrets a slot needs in one of them: in `link`, to
+keep one copy in your checkout that every slot shares, or in `keep`, for files
+set up in each slot. Setting either replaces its defaults:
+
+```toml
+keep = ["node_modules", ".turbo", "config"]
+link = [".env", ".env.local"]
 ```
 
 ### Ports

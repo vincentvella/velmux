@@ -414,11 +414,14 @@ fn draw_parked_workstream(app: &App, i: usize, y: u16, side: u16, buf: &mut Buff
 /// without a pool yet (a claim makes one) says so.
 pub fn free_of(app: &App, project: usize) -> Option<(String, Color)> {
     let t = &app.theme;
-    let total = app.projects[project].slots.len();
-    if total == 0 {
+    let have = app.projects[project].slots.len();
+    if have == 0 {
         return Some(("no slots".into(), t.dim));
     }
-    let free = free_slots(app, project);
+    // Slots not made yet (made as they're needed) count as free.
+    let cap = app.projects[project].pool.as_ref().map_or(have, |p| p.cfg.slots);
+    let total = have.max(cap);
+    let free = free_slots(app, project) + (total - have);
     Some((format!("{free}/{total} free"), free_color(t, free, total)))
 }
 

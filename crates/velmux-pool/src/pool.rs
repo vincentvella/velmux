@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 
-use crate::config::{Config, Env, SyncMode};
+use crate::config::{Config, Env, MakeSlots, SyncMode};
 use crate::deps::{self, Outcome};
 use crate::git::{self, git};
 use crate::state::{now, Parked, Slot, Status, Store};
@@ -250,13 +250,6 @@ impl Pool {
         self.set_up(have + 1, true, report)
     }
 
-    /// [`init`](Self::init) without installing anything: for a claim that
-    /// finds no slots, which installs in the one it takes (the others install
-    /// when they're claimed), so it isn't waiting on every slot's install.
-    pub fn create_slots(&self, report: &dyn Fn(&str)) -> Result<Vec<SlotView>> {
-        self.set_up(self.cfg.slots, false, report)
-    }
-
     /// Slots `slot-1` to `slot-<count>`, made where missing.
     fn set_up(&self, count: usize, install: bool, report: &dyn Fn(&str)) -> Result<Vec<SlotView>> {
         std::fs::create_dir_all(&self.dir)?;
@@ -304,24 +297,31 @@ impl Pool {
     }
 
     /// Reserve the least-recently-used free slot and check out `opts.branch` there.
+    /// With none free, slots are made first (one, or all of them for an
+    /// `up-front` pool's first claim), up to `slots`; the one taken installs
+    /// its dependencies, the rest when they're claimed.
     pub fn claim(&self, opts: &ClaimOpts, report: &dyn Fn(&str)) -> Result<SlotView> {
-        let slot = self.store.with(&self.base, |st| {
-            if st.slots.is_empty() {
-                bail!("pool for {} has no slots; run `velmux init`", self.name);
+        let slot = loop {
+            let (taken, have) = self.store.with(&self.base, |st| {
+                let have = st.slots.len();
+                let Some(slot) = st.slots.iter_mut().filter(|s| s.status == Status::Free).min_by_key(|s| s.released_at.unwrap_or(0)) else {
+                    return Ok((None, have));
+                };
+                slot.status = Status::InUse;
+                slot.branch = opts.branch.clone();
+                slot.claimed_by = opts.by.clone();
+                slot.claimed_at = Some(now());
+                Ok((Some(slot.clone()), have))
+            })?;
+            if let Some(slot) = taken {
+                break slot;
             }
-            let count = st.slots.len();
-            let slot = st
-                .slots
-                .iter_mut()
-                .filter(|s| s.status == Status::Free)
-                .min_by_key(|s| s.released_at.unwrap_or(0))
-                .ok_or_else(|| anyhow!("all {} slots in {} are in use (`velmux add-slot` adds one)", count, self.name))?;
-            slot.status = Status::InUse;
-            slot.branch = opts.branch.clone();
-            slot.claimed_by = opts.by.clone();
-            slot.claimed_at = Some(now());
-            Ok(slot.clone())
-        })?;
+            if have >= self.cfg.slots {
+                bail!("all {have} slots in {} are in use (`velmux add-slot` adds one)", self.name);
+            }
+            let want = if have == 0 && self.cfg.make_slots == MakeSlots::UpFront { self.cfg.slots } else { have + 1 };
+            self.set_up(want, false, report)?;
+        };
 
         // Slow git/install work runs outside the lock so claims proceed in parallel.
         if let Err(e) = self.prepare(&slot, opts, report) {
@@ -653,10 +653,27 @@ impl Pool {
             .map(|s| s.id))
     }
 
-    /// Reconcile state with disk: prune dead worktrees and recreate slots
-    /// whose folders are gone.
+    /// Reconcile state with disk: prune dead worktrees, remove free slots
+    /// above `slots`, and recreate slots whose folders are gone.
     pub fn gc(&self, report: &dyn Fn(&str)) -> Result<()> {
         git(&self.base, &["worktree", "prune"])?;
+        // Free slots numbered above `slots` go (it was lowered): not ones in
+        // use, nor a free one with changes in it.
+        let extra: Vec<Slot> = self.store.snapshot()?.map(|s| s.slots).unwrap_or_default().into_iter().filter(|s| s.status == Status::Free && slot_number(&s.id) as usize > self.cfg.slots).collect();
+        for s in extra {
+            if s.path.exists() {
+                if git::is_dirty(&s.path)? {
+                    report(&format!("{}: kept: it has changes in it", s.id));
+                    continue;
+                }
+                git(&self.base, &["worktree", "remove", "--force", &s.path.to_string_lossy()])?;
+            }
+            self.store.with(&self.base, |st| {
+                st.slots.retain(|x| x.id != s.id);
+                Ok(())
+            })?;
+            report(&format!("{}: removed (above slots = {})", s.id, self.cfg.slots));
+        }
         let slots = self.status()?;
         let missing: Vec<String> = slots.iter().filter(|s| !s.path.exists()).map(|s| s.id.clone()).collect();
         // Only what the pool lost: no pool is made, and none grows (that's `init`).

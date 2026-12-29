@@ -400,6 +400,74 @@ fn gc_restores_lost_slots_but_never_makes_or_grows_a_pool() {
 }
 
 #[test]
+fn slots_are_made_as_they_are_needed_up_to_slots() {
+    let f = fixture("slots = 2\n");
+    let pool = Pool::discover(f.env.clone(), &f.base).unwrap();
+    let count = || pool.status().unwrap().len();
+    let a = pool.claim(&opts(Some("a")), &quiet).unwrap();
+    assert_eq!((a.id.as_str(), count()), ("slot-1", 1), "one slot for one claim");
+    pool.claim(&opts(Some("b")), &quiet).unwrap();
+    assert_eq!(count(), 2);
+    let err = pool.claim(&opts(Some("c")), &quiet).unwrap_err();
+    assert!(format!("{err:#}").contains("in use"), "{err:#}");
+    // A free one is reused before another is made.
+    pool.release(&a.id, false).unwrap();
+    pool.claim(&opts(Some("c")), &quiet).unwrap();
+    assert_eq!(count(), 2);
+}
+
+#[test]
+fn an_up_front_pool_makes_every_slot_at_its_first_claim() {
+    let f = fixture("slots = 3\nmake_slots = \"up-front\"\n");
+    let pool = Pool::discover(f.env.clone(), &f.base).unwrap();
+    pool.claim(&opts(Some("a")), &quiet).unwrap();
+    assert_eq!(pool.status().unwrap().len(), 3);
+}
+
+#[test]
+fn gc_removes_free_slots_above_slots_but_not_used_or_changed_ones() {
+    let f = fixture("slots = 4\n");
+    let pool = Pool::discover(f.env.clone(), &f.base).unwrap();
+    pool.init(&quiet).unwrap();
+    // slot-1 in use, slot-3 free but with a change in it.
+    pool.claim(&opts(Some("a")), &quiet).unwrap();
+    let three = pool.status().unwrap().into_iter().find(|s| s.id == "slot-3").unwrap().path;
+    std::fs::write(three.join("README.md"), "changed\n").unwrap();
+    std::fs::write(f.base.join(".velmux.toml"), "slots = 1\n").unwrap();
+    let pool = Pool::discover(f.env.clone(), &f.base).unwrap();
+    let said = std::sync::Mutex::new(Vec::new());
+    pool.gc(&|m| said.lock().unwrap().push(m.to_string())).unwrap();
+    let ids: Vec<String> = pool.status().unwrap().into_iter().map(|s| s.id).collect();
+    assert_eq!(ids, ["slot-1", "slot-3"], "{:?}", said.lock().unwrap());
+    let four = three.parent().unwrap().join("slot-4");
+    assert!(!four.exists(), "its folder is gone");
+    assert!(said.lock().unwrap().iter().any(|m| m.contains("slot-3: kept")));
+}
+
+#[test]
+fn release_keeps_kept_and_linked_files_and_cleans_the_rest() {
+    let f = fixture("slots = 1\nkeep = [\"node_modules\", \"config\"]\n");
+    std::fs::write(f.base.join(".gitignore"), ".env\nnode_modules\nconfig/\nscratch.log\n").unwrap();
+    sh(&f.base, "git add -A && git commit -qm ignore");
+    let pool = Pool::discover(f.env.clone(), &f.base).unwrap();
+    let s = pool.claim(&opts(Some("a")), &quiet).unwrap();
+    // Set up in the slot: secrets in config/, deps, and a stray log; .env is
+    // the checkout's, linked in.
+    std::fs::create_dir_all(s.path.join("config")).unwrap();
+    std::fs::write(s.path.join("config/secrets.json"), "{}").unwrap();
+    std::fs::create_dir_all(s.path.join("node_modules/x")).unwrap();
+    std::fs::write(s.path.join("scratch.log"), "x").unwrap();
+    pool.release(&s.id, false).unwrap();
+    assert!(s.path.join("config/secrets.json").exists(), "kept");
+    assert!(s.path.join("node_modules/x").exists(), "kept");
+    assert_eq!(std::fs::read_to_string(s.path.join(".env")).unwrap(), "SECRET=1\n", "linked");
+    assert!(!s.path.join("scratch.log").exists(), "an ignored file not kept goes");
+    // And it's all still there for the next claim.
+    let again = pool.claim(&opts(Some("b")), &quiet).unwrap();
+    assert!(again.path.join("config/secrets.json").exists());
+}
+
+#[test]
 fn adopts_a_pool_laid_out_beside_the_repo() {
     let f = fixture("slots = 3\n");
     let ws = f.base.parent().unwrap().to_path_buf();

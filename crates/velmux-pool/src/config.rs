@@ -61,6 +61,7 @@ struct GlobalFile {
     /// UI theme name (`velmux` has the list), and per-role colour overrides.
     theme: Option<String>,
     theme_colors: Option<std::collections::BTreeMap<String, String>>,
+    make_slots: Option<MakeSlots>,
     sync: Option<SyncMode>,
     /// Minutes between background `git fetch`es of each repo (0 turns it off).
     fetch_every: Option<u64>,
@@ -111,6 +112,16 @@ impl Ports {
         let all = self.for_slot(n);
         all.iter().find(|(k, _)| k == "PORT").or(all.first()).map(|(_, v)| *v)
     }
+}
+
+/// When a pool's slots are made: `as-needed` (a claim adds one when none is
+/// free, up to `slots`) or `up-front` (all `slots` at the first claim).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MakeSlots {
+    #[default]
+    AsNeeded,
+    UpFront,
 }
 
 /// How "sync with base" brings a slot's branch up to date.
@@ -229,6 +240,7 @@ struct RepoFile {
     post_claim: Option<Vec<String>>,
     install: Option<bool>,
     install_cmd: Option<String>,
+    make_slots: Option<MakeSlots>,
     sync: Option<SyncMode>,
     fast_forward: Option<bool>,
     guard: Option<bool>,
@@ -252,6 +264,7 @@ pub struct Config {
     pub post_claim: Vec<String>,
     pub install: bool,
     pub install_cmd: Option<String>,
+    pub make_slots: MakeSlots,
     pub sync: SyncMode,
     /// Minutes between background fetches (0 = never).
     pub fetch_every: u64,
@@ -291,6 +304,7 @@ impl Config {
             post_claim: repo.post_claim.unwrap_or_default(),
             install: repo.install.unwrap_or(true),
             install_cmd: repo.install_cmd,
+            make_slots: repo.make_slots.or(global.make_slots).unwrap_or_default(),
             sync: repo.sync.or(global.sync).unwrap_or_default(),
             fetch_every: global.fetch_every.unwrap_or(15),
             fast_forward: repo.fast_forward.or(global.fast_forward).unwrap_or(true),

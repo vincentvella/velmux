@@ -10,6 +10,6 @@ mod pool;
 pub mod state;
 pub mod sys;
 
-pub use config::{tui_settings, Config, Env, NotifySettings, Ports, SyncMode, TuiSettings};
+pub use config::{tui_settings, Config, Env, MakeSlots, NotifySettings, Ports, SyncMode, TuiSettings};
 pub use pool::{BaseUpdate, ClaimOpts, ParkedView, Pool, Released, SlotView, OLD_DAYS};
 pub use state::Status;
