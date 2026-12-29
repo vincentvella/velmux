@@ -5,6 +5,8 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-28
+
 ### Added
 
 - `velmux remove-repo <repo>` takes a repo out of velmux from the command line,
@@ -580,7 +582,8 @@ The first release.
   and CI status per slot, per-slot ports, and live restarts that keep every
   pane running.
 
-[Unreleased]: https://github.com/vincentvella/velmux/compare/v0.26.1...HEAD
+[Unreleased]: https://github.com/vincentvella/velmux/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/vincentvella/velmux/releases/tag/v0.27.0
 [0.26.1]: https://github.com/vincentvella/velmux/releases/tag/v0.26.1
 [0.26.0]: https://github.com/vincentvella/velmux/releases/tag/v0.26.0
 [0.25.2]: https://github.com/vincentvella/velmux/releases/tag/v0.25.2
