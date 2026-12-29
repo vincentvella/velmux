@@ -97,7 +97,8 @@ enum Cmd {
     Path { slot: String },
     /// Open a slot in your editor (`editor` in config, else $VISUAL / $EDITOR).
     Open { slot: Option<String> },
-    /// Prune dead worktrees and recreate missing slots; with
+    /// Prune dead worktrees, recreate missing slots and remove free ones above
+    /// `slots` (after lowering it); with
     /// `--parked-older-than <days>`, also discard parked work that old
     /// (its stashed changes; commits stay on the branch); with `--merged`,
     /// forget parked branches that have merged and delete them.
@@ -322,7 +323,7 @@ fn run() -> Result<()> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&slots)?);
             } else if slots.is_empty() {
-                eprintln!("no pool for {} yet; run `velmux init`", pool.name);
+                eprintln!("no slots in {} yet: a claim makes one (`velmux init` makes them all)", pool.name);
             } else {
                 print_table(&pool, &slots);
                 print_parked(&pool.parked()?);

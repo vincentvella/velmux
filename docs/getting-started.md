@@ -90,8 +90,8 @@ velmux
 This opens velmux (starting its background server) with your repo in the
 sidebar. (Run it anywhere else and you get a welcome screen that adds one.)
 Until you're set up, the empty screens list what's left (installing the Claude
-skill, Ghostty's ⌘ keys), a key each, and `velmux doctor` checks everything. Its pool of slots is created the first time one is claimed (or run
-`velmux init`).
+skill, Ghostty's ⌘ keys), a key each, and `velmux doctor` checks everything. Its slots are made as claims need them (`velmux init` makes them
+all at once).
 
 The prefix key is `ctrl+b` (set `prefix = "C-a"` or anything else in the
 [config](configuration.md)). Press it and a popup shows every key you can press

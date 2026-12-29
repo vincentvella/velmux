@@ -10,6 +10,14 @@ What changed in each release of velmux. Each version links to its release
 - `velmux remove-repo <repo>` takes a repo out of velmux from the command line,
   by name or path, as **remove repo** in its menu does. It works when the repo
   has been moved or deleted, which used to leave it listed until a restart.
+- `make_slots`, in the global config or a repo's `.velmux.toml`: `"as-needed"`
+  (the new default) makes a slot only when a claim finds none free, up to
+  `slots`, so a repo you work on one task at a time keeps one; `"up-front"`
+  makes them all at the first claim, as before.
+- `velmux gc` removes free slots above `slots`, so lowering it gives the space
+  back (never a slot in use, or a free one with changes in it).
+- The configuration docs say what a release keeps, and how to keep a slot's
+  secrets (`keep` or `link`).
 
 ## [0.26.1] - 2026-12-12
 

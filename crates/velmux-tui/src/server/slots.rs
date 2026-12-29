@@ -303,14 +303,8 @@ impl App {
                     let _ = tx.send(Event::Progress { project, job: job.clone(), text: text.to_string() });
                 }
             };
-            let result = (|| {
-                if pool.status()?.is_empty() {
-                    pool.create_slots(&|_| {})?;
-                }
-                let opts = ClaimOpts { branch, by: Some("velmux".into()), fetch, install };
-                pool.claim(&opts, &progress)
-            })()
-            .map_err(|e| format!("{e:#}"));
+            let opts = ClaimOpts { branch, by: Some("velmux".into()), fetch, install };
+            let result = pool.claim(&opts, &progress).map_err(|e| format!("{e:#}"));
             let _ = tx.send(Event::Claimed { project, job, result, for_pane, resume });
         });
         Some(id)
