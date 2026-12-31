@@ -5,6 +5,11 @@ What changed in each release of velmux. Each version links to its release
 
 ## [Unreleased]
 
+### Fixed
+
+- The cursor no longer flashes through the sidebar's PR numbers and marks while
+  velmux redraws.
+
 ## [0.27.0] - 2026-12-28
 
 ### Added
