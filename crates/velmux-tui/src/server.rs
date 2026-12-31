@@ -4089,6 +4089,9 @@ impl App {
         let mut buf = Buffer::empty(area);
         let cursor = ui::draw(self, &mut buf);
         let mut out: Vec<u8> = std::mem::take(&mut self.pending_out);
+        // Drawn as one synchronized update with the cursor hidden, or it's seen
+        // running through the cells being printed (the sidebar's, every frame).
+        out.extend_from_slice(b"\x1b[?2026h\x1b[?25l");
         if self.full_redraw || self.prev.area != area {
             out.extend_from_slice(b"\x1b[0m\x1b[2J\x1b[H");
             self.prev = Buffer::empty(area);
@@ -4111,6 +4114,7 @@ impl App {
             };
             let _ = Backend::flush(&mut backend);
         }
+        out.extend_from_slice(b"\x1b[?2026l");
         self.prev = buf;
         if let Some(client) = self.client.as_mut() {
             if ServerMsg::Output(out).write(&mut client.stream).is_err() {
