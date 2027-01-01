@@ -86,6 +86,9 @@ export default function HomePage() {
         </Link>{' '}
         by name. Free and open source (MIT).
       </p>
+      <p className="mt-2 text-sm text-fd-muted-foreground">
+        This website counts page views and errors with PostHog, without cookies.
+      </p>
     </main>
   );
 }
